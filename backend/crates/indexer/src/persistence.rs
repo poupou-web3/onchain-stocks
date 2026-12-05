@@ -90,7 +90,10 @@ pub async fn upsert_catalog_tokens(pool: &PgPool, tokens: &[RawCatalogToken]) ->
             [] => &ticker,
             [(known_ticker, known_isin)] => {
                 ensure!(
-                    known_isin.as_ref().zip(isin.as_ref()).is_none_or(|(a, b)| a == b),
+                    known_isin
+                        .as_ref()
+                        .zip(isin.as_ref())
+                        .is_none_or(|(a, b)| isins_compatible(a, b)),
                     "Conflicting ISIN for ticker {ticker}"
                 );
                 known_ticker
@@ -258,6 +261,33 @@ fn normalize_addr(address: &str) -> String {
     }
 }
 
+/// Canonicalizes known corporate-action predecessor/successor ISIN pairs (e.g. redomiciliations)
+/// so issuers that lag an ISIN update still resolve to the same canonical underlying.
+fn canonical_isin_alias(isin: &str) -> &str {
+    match isin {
+        // ExxonMobil NJ -> TX redomiciliation (US30231G1022 -> US30233Q1085)
+        "US30231G1022" | "US30233Q1085" => "US30233Q1085",
+        other => other,
+    }
+}
+
+/// Checks whether two uppercased ISINs identify the same underlying equity:
+/// - Exact match (after known corporate-action aliases)
+/// - Identical 9-character NSIN/CUSIP core on 12-character ISINs with different listing/domicile
+///   country prefixes (e.g. CA09228F1036 vs US09228F1030 for BB, KYG254571055 vs USG254571056 for CRDO).
+fn isins_compatible(known: &str, incoming: &str) -> bool {
+    let a = canonical_isin_alias(known);
+    let b = canonical_isin_alias(incoming);
+    if a == b {
+        return true;
+    }
+    a.len() == 12
+        && b.len() == 12
+        && a.is_ascii()
+        && b.is_ascii()
+        && a[2..11] == b[2..11]
+}
+
 pub async fn update_onchain_state(
     pool: &PgPool,
     deployment_id: i64,
@@ -394,4 +424,21 @@ pub async fn prune_snapshots(pool: &PgPool, keep_days: i32, apply: bool) -> Resu
     };
     tx.commit().await?;
     Ok((market, chain))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_dual_domicile_nsin_core_and_redomiciliation_isins() {
+        // Same 9-char CUSIP core with different country prefixes (BlackBerry, Credo)
+        assert!(isins_compatible("CA09228F1036", "US09228F1030"));
+        assert!(isins_compatible("KYG254571055", "USG254571056"));
+        // ExxonMobil corporate redomiciliation
+        assert!(isins_compatible("US30231G1022", "US30233Q1085"));
+        // Distinct securities must still conflict
+        assert!(!isins_compatible("US0000000000", "US9999999999"));
+        assert!(!isins_compatible("US01609W1027", "US0970231058"));
+    }
 }

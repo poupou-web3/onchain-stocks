@@ -1,6 +1,8 @@
+use crate::geckoterminal::discover_geckoterminal_pools;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use reqwest::{Client, StatusCode};
+use rpc::ErpcClient;
 use serde::Deserialize;
 use sqlx::{PgPool, Row};
 use std::collections::{HashMap, HashSet};
@@ -9,67 +11,70 @@ use tracing::{info, warn};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DexPair {
-    chain_id: String,
-    dex_id: String,
-    url: String,
-    pair_address: String,
-    labels: Option<Vec<String>>,
-    base_token: DexToken,
-    quote_token: DexToken,
-    price_native: Option<String>,
-    price_usd: Option<String>,
-    txns: Option<DexTxns>,
-    volume: Option<DexVolume>,
-    price_change: Option<DexPriceChange>,
-    liquidity: Option<DexLiquidity>,
-    fdv: Option<f64>,
-    market_cap: Option<f64>,
-    pair_created_at: Option<i64>,
+pub(crate) struct DexPair {
+    pub(crate) chain_id: String,
+    pub(crate) dex_id: String,
+    pub(crate) url: String,
+    pub(crate) pair_address: String,
+    pub(crate) labels: Option<Vec<String>>,
+    pub(crate) base_token: DexToken,
+    pub(crate) quote_token: DexToken,
+    pub(crate) price_native: Option<String>,
+    pub(crate) price_usd: Option<String>,
+    pub(crate) txns: Option<DexTxns>,
+    pub(crate) volume: Option<DexVolume>,
+    pub(crate) price_change: Option<DexPriceChange>,
+    pub(crate) liquidity: Option<DexLiquidity>,
+    pub(crate) fdv: Option<f64>,
+    pub(crate) market_cap: Option<f64>,
+    pub(crate) pair_created_at: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
-struct DexToken {
-    address: String,
-    name: String,
-    symbol: String,
+pub(crate) struct DexToken {
+    pub(crate) address: String,
+    pub(crate) name: String,
+    pub(crate) symbol: String,
 }
 
 #[derive(Debug, Deserialize)]
-struct DexTxns {
-    h24: Option<DexBuySell>,
+pub(crate) struct DexTxns {
+    pub(crate) h24: Option<DexBuySell>,
 }
 
 #[derive(Debug, Deserialize)]
-struct DexBuySell {
+pub(crate) struct DexBuySell {
     #[serde(default)]
-    buys: i32,
+    pub(crate) buys: i32,
     #[serde(default)]
-    sells: i32,
+    pub(crate) sells: i32,
 }
 
 #[derive(Debug, Deserialize)]
-struct DexVolume {
-    h24: Option<f64>,
-    h6: Option<f64>,
-    h1: Option<f64>,
+pub(crate) struct DexVolume {
+    pub(crate) h24: Option<f64>,
+    pub(crate) h6: Option<f64>,
+    pub(crate) h1: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
-struct DexPriceChange {
-    h24: Option<f64>,
+pub(crate) struct DexPriceChange {
+    pub(crate) h24: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
-struct DexLiquidity {
-    usd: Option<f64>,
-    base: Option<f64>,
-    quote: Option<f64>,
+pub(crate) struct DexLiquidity {
+    pub(crate) usd: Option<f64>,
+    pub(crate) base: Option<f64>,
+    pub(crate) quote: Option<f64>,
 }
 
 struct TrackedChain {
     chain_id: String,
+    evm_chain_id: Option<u64>,
     dex_chain_id: String,
+    dex_data_source: String,
+    geckoterminal_network_id: Option<String>,
     architecture: String,
     canonical_stable_addrs: HashSet<String>,
     canonical_stable_sym: String,
@@ -130,6 +135,9 @@ fn classify_pair(
         other_sym.as_str(),
         "USDC"
             | "USDT"
+            | "USDT0"
+            | "USD₮"
+            | "USD₮0"
             | "USDBC"
             | "USDG"
             | "USDON"
@@ -143,13 +151,35 @@ fn classify_pair(
             | "USDZ"
             | "FDUSD"
             | "USD1"
+            | "USDH"
     ) {
         return ("other_stable", false, Some(other_sym));
     }
 
     if matches!(
         other_sym.as_str(),
-        "WETH" | "ETH" | "CBETH" | "WSTETH" | "CBBTC" | "WBTC" | "SOL" | "WSOL" | "WBNB" | "BNB" | "AERO" | "ARB"
+        "WETH"
+            | "ETH"
+            | "CBETH"
+            | "WSTETH"
+            | "CBBTC"
+            | "WBTC"
+            | "SOL"
+            | "WSOL"
+            | "WBNB"
+            | "BNB"
+            | "AERO"
+            | "ARB"
+            | "WOKB"
+            | "OKB"
+            | "XBTC"
+            | "XETH"
+            | "XSOL"
+            | "WHYPE"
+            | "HYPE"
+            | "TON"
+            | "PTON"
+            | "GRAM"
     ) {
         return ("crypto", false, None);
     }
@@ -197,12 +227,13 @@ pub struct DexSyncReport {
 pub async fn sync_dex_pools(
     pool: &PgPool,
     http: &Client,
+    rpc: &ErpcClient,
     chain_filter: Option<&str>,
 ) -> Result<DexSyncReport> {
     let chain_rows = sqlx::query(
         r#"
-        SELECT id, dexscreener_chain_id, architecture,
-               canonical_stablecoin_address, canonical_stablecoin_addresses,
+        SELECT id, evm_chain_id, dexscreener_chain_id, dex_data_source, geckoterminal_network_id,
+               architecture, canonical_stablecoin_address, canonical_stablecoin_addresses,
                canonical_stablecoin_symbol
         FROM chains
         WHERE is_active = true
@@ -229,7 +260,10 @@ pub async fn sync_dex_pools(
             }
             TrackedChain {
                 chain_id: r.get("id"),
+                evm_chain_id: r.get::<Option<i64>, _>("evm_chain_id").map(|v| v as u64),
                 dex_chain_id: r.get("dexscreener_chain_id"),
+                dex_data_source: r.get("dex_data_source"),
+                geckoterminal_network_id: r.get("geckoterminal_network_id"),
                 architecture: arch,
                 canonical_stable_addrs: set,
                 canonical_stable_sym: r.get("canonical_stablecoin_symbol"),
@@ -256,118 +290,153 @@ pub async fn sync_dex_pools(
             continue;
         }
 
-        // Map every verified token/wrapper address -> list of deployment IDs (case-safe for Solana!)
+        // Map every verified token/wrapper address -> list of deployment IDs (case-safe for Solana/TON!)
         let mut addr_to_deps: HashMap<String, Vec<i64>> = HashMap::new();
+        let mut dep_tuples: Vec<(i64, String, Option<String>)> = Vec::with_capacity(dep_rows.len());
         for r in dep_rows {
             let dep_id: i64 = r.get("id");
             let addr_raw: String = r.get("contract_address");
+            let wrapper_opt: Option<String> = r.get("wrapper_address");
             let addr = norm_addr(&chain.architecture, &addr_raw);
             addr_to_deps.entry(addr).or_default().push(dep_id);
-            if let Some(wrapper_raw) = r.get::<Option<String>, _>("wrapper_address") {
+            if let Some(wrapper_raw) = wrapper_opt.as_deref() {
                 if !wrapper_raw.trim().is_empty() {
-                    let wrapper = norm_addr(&chain.architecture, &wrapper_raw);
+                    let wrapper = norm_addr(&chain.architecture, wrapper_raw);
                     addr_to_deps.entry(wrapper).or_default().push(dep_id);
                 }
             }
+            dep_tuples.push((dep_id, addr_raw, wrapper_opt));
         }
 
         let tracked_addrs: HashSet<String> = addr_to_deps.keys().cloned().collect();
         let mut sorted_addrs: Vec<String> = tracked_addrs.iter().cloned().collect();
         sorted_addrs.sort();
 
-        // Step 1: Batch discovery (30 addresses per DEX Screener /tokens/v1 call)
-        let mut active_addrs: HashSet<String> = HashSet::new();
-        let mut dedup_pairs: HashMap<String, DexPair> = HashMap::new();
-        let mut failed_batches = 0usize;
-
-        for chunk in sorted_addrs.chunks(30) {
-            let url = format!(
-                "https://api.dexscreener.com/tokens/v1/{}/{}",
-                chain.dex_chain_id,
-                chunk.join(",")
-            );
-            if let Some(pairs) = fetch_json_with_retry(http, &url).await {
-                for p in pairs {
-                    if !p.chain_id.eq_ignore_ascii_case(&chain.dex_chain_id) {
-                        continue;
-                    }
-                    let base_n = norm_addr(&chain.architecture, &p.base_token.address);
-                    let quote_n = norm_addr(&chain.architecture, &p.quote_token.address);
-                    if tracked_addrs.contains(&base_n) {
-                        active_addrs.insert(base_n);
-                    }
-                    if tracked_addrs.contains(&quote_n) {
-                        active_addrs.insert(quote_n);
-                    }
-                    let pair_key = norm_addr(&chain.architecture, &p.pair_address);
-                    dedup_pairs.insert(pair_key, p);
+        let (dedup_pairs, truncated_deps, complete) = if chain.dex_data_source == "geckoterminal" {
+            let gt_net = chain
+                .geckoterminal_network_id
+                .as_deref()
+                .unwrap_or(&chain.dex_chain_id);
+            let gt = discover_geckoterminal_pools(
+                http,
+                rpc,
+                &chain.chain_id,
+                &chain.dex_chain_id,
+                gt_net,
+                &chain.architecture,
+                chain.evm_chain_id,
+                &dep_tuples,
+                &addr_to_deps,
+                &tracked_addrs,
+            )
+            .await;
+            if !gt.complete {
+                warn!(
+                    chain = %chain.chain_id,
+                    "Incomplete GeckoTerminal sync; keeping previously observed pools"
+                );
+                report.incomplete_chains.push(chain.chain_id.clone());
+                if gt.pairs.is_empty() {
+                    continue;
                 }
-            } else {
-                failed_batches += 1;
             }
-            tokio::time::sleep(Duration::from_millis(160)).await;
-        }
+            (gt.pairs, gt.truncated_deps, gt.complete)
+        } else {
+            // Step 1: Batch discovery (30 addresses per DEX Screener /tokens/v1 call)
+            let mut active_addrs: HashSet<String> = HashSet::new();
+            let mut dedup_pairs: HashMap<String, DexPair> = HashMap::new();
+            let mut failed_batches = 0usize;
 
-        info!(
-            chain = %chain.chain_id,
-            tracked_addresses = sorted_addrs.len(),
-            active_addresses = active_addrs.len(),
-            batch_pairs = dedup_pairs.len(),
-            "Completed DEX Screener batch discovery"
-        );
+            for chunk in sorted_addrs.chunks(30) {
+                let url = format!(
+                    "https://api.dexscreener.com/tokens/v1/{}/{}",
+                    chain.dex_chain_id,
+                    chunk.join(",")
+                );
+                if let Some(pairs) = fetch_json_with_retry(http, &url).await {
+                    for p in pairs {
+                        if !p.chain_id.eq_ignore_ascii_case(&chain.dex_chain_id) {
+                            continue;
+                        }
+                        let base_n = norm_addr(&chain.architecture, &p.base_token.address);
+                        let quote_n = norm_addr(&chain.architecture, &p.quote_token.address);
+                        if tracked_addrs.contains(&base_n) {
+                            active_addrs.insert(base_n);
+                        }
+                        if tracked_addrs.contains(&quote_n) {
+                            active_addrs.insert(quote_n);
+                        }
+                        let pair_key = norm_addr(&chain.architecture, &p.pair_address);
+                        dedup_pairs.insert(pair_key, p);
+                    }
+                } else {
+                    failed_batches += 1;
+                }
+                tokio::time::sleep(Duration::from_millis(160)).await;
+            }
 
-        // Step 2: Fetch ALL pairs for every active address via /token-pairs/v1 (no artificial limit!)
-        let mut truncated_deps: HashSet<i64> = HashSet::new();
-        let mut active_sorted: Vec<String> = active_addrs.into_iter().collect();
-        let mut failed_addresses = 0usize;
-        active_sorted.sort();
-
-        for addr in &active_sorted {
-            let url = format!(
-                "https://api.dexscreener.com/token-pairs/v1/{}/{}",
-                chain.dex_chain_id, addr
+            info!(
+                chain = %chain.chain_id,
+                tracked_addresses = sorted_addrs.len(),
+                active_addresses = active_addrs.len(),
+                batch_pairs = dedup_pairs.len(),
+                "Completed DEX Screener batch discovery"
             );
-            if let Some(pairs) = fetch_json_with_retry(http, &url).await {
-                if pairs.len() >= 30 {
-                    if let Some(dep_ids) = addr_to_deps.get(addr) {
-                        for &id in dep_ids {
-                            truncated_deps.insert(id);
+
+            // Step 2: Fetch ALL pairs for every active address via /token-pairs/v1 (no artificial limit!)
+            let mut truncated_deps: HashSet<i64> = HashSet::new();
+            let mut active_sorted: Vec<String> = active_addrs.into_iter().collect();
+            let mut failed_addresses = 0usize;
+            active_sorted.sort();
+
+            for addr in &active_sorted {
+                let url = format!(
+                    "https://api.dexscreener.com/token-pairs/v1/{}/{}",
+                    chain.dex_chain_id, addr
+                );
+                if let Some(pairs) = fetch_json_with_retry(http, &url).await {
+                    if pairs.len() >= 30 {
+                        if let Some(dep_ids) = addr_to_deps.get(addr) {
+                            for &id in dep_ids {
+                                truncated_deps.insert(id);
+                            }
                         }
                     }
-                }
-                for p in pairs {
-                    if !p.chain_id.eq_ignore_ascii_case(&chain.dex_chain_id) {
-                        continue;
+                    for p in pairs {
+                        if !p.chain_id.eq_ignore_ascii_case(&chain.dex_chain_id) {
+                            continue;
+                        }
+                        let pair_key = norm_addr(&chain.architecture, &p.pair_address);
+                        dedup_pairs.insert(pair_key, p);
                     }
-                    let pair_key = norm_addr(&chain.architecture, &p.pair_address);
-                    dedup_pairs.insert(pair_key, p);
+                } else {
+                    failed_addresses += 1;
                 }
-            } else {
-                failed_addresses += 1;
+                tokio::time::sleep(Duration::from_millis(150)).await;
             }
-            tokio::time::sleep(Duration::from_millis(150)).await;
-        }
 
-        info!(
-            chain = %chain.chain_id,
-            unique_pairs = dedup_pairs.len(),
-            truncated_deployments = truncated_deps.len(),
-            "Fetched all observed DEX pairs for chain"
-        );
-
-        let complete = failed_batches == 0 && failed_addresses == 0;
-        if !complete {
-            warn!(
+            info!(
                 chain = %chain.chain_id,
-                failed_batches,
-                failed_addresses,
-                "Incomplete DEX Screener sync; keeping previously observed pools"
+                unique_pairs = dedup_pairs.len(),
+                truncated_deployments = truncated_deps.len(),
+                "Fetched all observed DEX pairs for chain"
             );
-            report.incomplete_chains.push(chain.chain_id.clone());
-            if dedup_pairs.is_empty() {
-                continue;
+
+            let complete = failed_batches == 0 && failed_addresses == 0;
+            if !complete {
+                warn!(
+                    chain = %chain.chain_id,
+                    failed_batches,
+                    failed_addresses,
+                    "Incomplete DEX Screener sync; keeping previously observed pools"
+                );
+                report.incomplete_chains.push(chain.chain_id.clone());
+                if dedup_pairs.is_empty() {
+                    continue;
+                }
             }
-        }
+            (dedup_pairs, truncated_deps, complete)
+        };
 
         // Step 3: Merge observations, pruning old pools and links only after complete discovery.
         let mut tx = pool.begin().await?;

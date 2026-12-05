@@ -103,11 +103,12 @@ impl CatalogAdapter for OndoGlobalMarketsAdapter {
                 .unwrap_or_default()
         };
 
-        let chain_cols: [(&str, &str, i16); 4] = [
+        let chain_cols: [(&str, &str, i16); 5] = [
             ("Ethereum Deployed Address", "ethereum", 18),
             ("BSC Deployed Address", "bsc", 18),
             ("Solana Deployed Address", "solana", 9),
             ("Robinhood Chain Deployed Address", "robinhood", 18),
+            ("HyperEVM Deployed Address", "hyperevm", 18),
         ];
         anyhow::ensure!(
             ["Type", "Stock Ticker", "Symbol"].iter().all(|header| headers.contains_key(*header))
@@ -134,10 +135,9 @@ impl CatalogAdapter for OndoGlobalMarketsAdapter {
                     n
                 }
             };
-            let isin = {
-                let s = col(row, "ISIN");
-                if s.is_empty() || s == "-" { None } else { Some(s) }
-            };
+            // Ondo's external CSV has several misaligned ISIN cells (e.g., BABA/BA/FIG/F);
+            // match underlyings by canonical Stock Ticker rather than trusting the CSV ISIN column.
+            let isin: Option<String> = None;
             let description = {
                 let d = col(row, "Description");
                 if d.is_empty() || d == "-" { None } else { Some(d) }

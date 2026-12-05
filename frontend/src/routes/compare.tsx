@@ -16,7 +16,17 @@ import {
 } from '~/components/chips/Badges'
 import { WatchlistVerdictCard } from '~/components/explorer/WatchlistVerdictCard'
 
-const COMPARE_CHAINS = ['base', 'robinhood', 'solana', 'ethereum', 'bsc'] as const
+const COMPARE_CHAINS = [
+  'base',
+  'robinhood',
+  'solana',
+  'ethereum',
+  'bsc',
+  'xlayer',
+  'ink',
+  'hyperevm',
+  'ton',
+] as const
 const BASKET_LIMIT = 25
 const DEFAULT_TICKERS = ['AAPL', 'NVDA', 'META', 'TSLA', 'NKE']
 
@@ -41,9 +51,9 @@ export const Route = createFileRoute('/compare')({
   },
   head: () =>
     buildSeoHead({
-      title: 'Compare Stock Baskets Across 5 Chains',
+      title: 'Compare Stock Baskets Across 9 Chains',
       description:
-        'Compare multi-stock baskets across Base, Robinhood Chain, Solana, Ethereum, and BNB Chain: non-blended single-provider TVL, 24h DEX volume, weakest-link liquidity bottleneck, and dividend mechanics.',
+        'Compare multi-stock baskets across Base, Robinhood Chain, Solana, Ethereum, BNB Chain, X Layer, Ink, HyperEVM, and TON: non-blended single-provider TVL, 24h DEX volume, weakest-link liquidity bottleneck, and dividend mechanics.',
       path: '/compare',
     }),
   component: ComparePage,
@@ -104,7 +114,7 @@ function ComparePage() {
           <GitCompareArrows className="h-4 w-4" /> Basket & Constituent Comparator
         </div>
         <h1 className="mt-1 text-2xl font-bold text-white sm:text-3xl">
-          Compare Stocks Across 5 Chains
+          Compare Stocks Across 9 Chains
         </h1>
         <p className="mt-1 text-sm text-slate-400">
           Test a single stock or multi-stock basket to see coverage, non-blended single-provider liquidity, and the weakest constituent pool on each chain.

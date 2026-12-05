@@ -321,7 +321,9 @@ export function DecisionHelper({
                 rel="noreferrer"
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-300 hover:underline"
               >
-                Inspect deepest pool on DEX Screener <ExternalLink className="h-3.5 w-3.5" />
+                Inspect deepest pool on{' '}
+                {top.best_pool_url.includes('geckoterminal.com') ? 'GeckoTerminal' : 'DEX Screener'}{' '}
+                <ExternalLink className="h-3.5 w-3.5" />
               </a>
             )}
           </div>

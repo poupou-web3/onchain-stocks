@@ -1,13 +1,13 @@
 # StockChain — Tokenized Stocks Explorer & Decision Platform
 
-Cross-device, SEO-first web application and Rust indexing backend for comparing **tokenized stocks** across **5 chains** — **Base (`8453`)**, **Robinhood Chain (`4663`)**, **Solana**, **Ethereum (`1`)**, and **BNB Smart Chain (`56`)** — and **6 active issuers** (**Coinbase**, **Robinhood**, **Dinari**, **xStocks / Backed**, **Ondo Global Markets**, and **Backpack Securities**), built with a non-blended **`Provider × Chain`** liquidity model so multi-chain / multi-issuer liquidity is never mis-aggregated.
+Cross-device, SEO-first web application and Rust indexing backend for comparing **tokenized stocks** across **9 chains** — **Base (`8453`)**, **Robinhood Chain (`4663`)**, **Solana**, **Ethereum (`1`)**, **BNB Smart Chain (`56`)**, **X Layer / OKX (`196`)**, **Ink / Kraken (`57073`)**, **HyperEVM (`999`)**, and **TON** — and **6 active issuers** (**Coinbase**, **Robinhood**, **Dinari**, **xStocks / Backed**, **Ondo Global Markets**, and **Backpack Securities**), built with a non-blended **`Provider × Chain`** liquidity model so multi-chain / multi-issuer liquidity is never mis-aggregated.
 
 ## Stack
 
 - **Frontend**: TanStack Start (Vite 8 + React 19 + TanStack Router + TanStack Query + Tailwind CSS v4 + **wagmi v2 + viem v2**) with full SSR, dynamic SEO `<head>` + JSON-LD + `/sitemap.xml` + `/robots.txt`, multi-chain EVM wallet connection (EIP-6963 discovery + Base, Robinhood Chain, Ethereum & BSC network switching), embedded **Uniswap Swap Widget** on every stock page + dedicated `/trade` route, mobile-first responsive UI + bottom tab bar, saved `localStorage` Favorites Watchlist Verdict, `Provider × Chain` Liquidity Matrix, and installable PWA manifest.
-- **Backend**: Rust workspace (`domain`, `rpc`, `indexer`, `api`) using Axum, Tokio, SQLx, Alloy (`sol!` ABI + Multicall3 + **Uniswap v4 `StateView` / `PositionManager.poolKeys` / `V4Quoter` / `UniversalRouter v2.1.2` / `Permit2`** + **Uniswap v3 `QuoterV2`** + **Uniswap v2 `Router02`** + **Uniswap Trading API proxy** + EIP-7201 storage reader), Solana JSON-RPC (`getMultipleAccounts` SPL / Token-2022 `scaledUiAmountConfig`), and Reqwest.
+- **Backend**: Rust workspace (`domain`, `rpc`, `indexer`, `api`) using Axum, Tokio, SQLx, Alloy (`sol!` ABI + Multicall3 + ERC-4626 wrapper multiplier reader + **Uniswap v4 `StateView` / `PositionManager.poolKeys` / `V4Quoter` / `UniversalRouter v2.1.2` / `Permit2`** + **Uniswap v3 `QuoterV2`** + **Uniswap v2 `Router02`** + **Uniswap Trading API proxy** + EIP-7201 storage reader), Solana JSON-RPC (`getMultipleAccounts` SPL / Token-2022 `scaledUiAmountConfig`), DEX Screener + GeckoTerminal (for X Layer), and Reqwest.
 - **Database**: PostgreSQL 17 (relational catalog + deduplicated all-pairs DEX pools + time-series `market_snapshots`).
-- **RPC Layer**: **eRPC** (`ghcr.io/erpc/erpc`) configured with zero-key public dRPC + official public RPC endpoints and automatic failover across all 4 EVM chains (`8453`, `4663`, `1`, `56`), plus direct Solana RPC failover (`solana-rpc.publicnode.com` + `api.mainnet-beta.solana.com`) and drop-in upgrade via `ALCHEMY_API_KEY`, `DRPC_API_KEY`, `SOLANA_RPC_URL`, or custom RPC URLs in `.env`.
+- **RPC Layer**: **eRPC** (`ghcr.io/erpc/erpc`) configured with zero-key public dRPC + official public RPC endpoints and automatic failover across all 7 EVM chains (`8453`, `4663`, `1`, `56`, `196`, `57073`, `999`), plus direct Solana RPC failover (`solana-rpc.publicnode.com` + `api.mainnet-beta.solana.com`) and drop-in upgrade via `ALCHEMY_API_KEY`, `DRPC_API_KEY`, `SOLANA_RPC_URL`, or custom RPC URLs in `.env`.
 
 ## Quickstart
 
@@ -30,7 +30,7 @@ Then open [http://localhost:3000](http://localhost:3000).
 
 ## Adding Paid / Custom RPC Keys (Optional)
 
-Edit `.env` to add `ALCHEMY_API_KEY`, `DRPC_API_KEY`, or a custom RPC URL for Base, Robinhood Chain, Ethereum, or BSC. The setup command renders the private config to the ignored `infra/erpc/.generated/erpc.yaml` and recreates the eRPC container.
+Edit `.env` to add `ALCHEMY_API_KEY`, `DRPC_API_KEY`, or a custom RPC URL for Base, Robinhood Chain, Ethereum, BSC, X Layer, Ink, or HyperEVM. The setup command renders the private config to the ignored `infra/erpc/.generated/erpc.yaml` and recreates the eRPC container.
 
 ```bash
 make infra-up

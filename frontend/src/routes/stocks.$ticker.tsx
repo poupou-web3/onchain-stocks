@@ -427,7 +427,9 @@ function StockDetailPage() {
                     href={
                       dep.chain_id === 'solana'
                         ? `${dep.chain_explorer_base_url}/token/${dep.contract_address}`
-                        : `${dep.chain_explorer_base_url}/address/${dep.contract_address}`
+                        : dep.chain_id === 'ton'
+                          ? `${dep.chain_explorer_base_url}/${dep.contract_address}`
+                          : `${dep.chain_explorer_base_url}/address/${dep.contract_address}`
                     }
                     target="_blank"
                     rel="noreferrer"

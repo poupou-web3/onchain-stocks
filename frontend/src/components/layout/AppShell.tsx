@@ -100,7 +100,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <img src="/icons/icon.svg" alt="StockChain" className="h-7 w-7 rounded-lg" />
               <span className="text-base font-bold">StockChain</span>
               <span className="hidden rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-emerald-300 sm:inline-block">
-                5 Chains
+                9 Chains
               </span>
             </Link>
 

@@ -131,13 +131,13 @@ impl SyncOrchestrator {
     pub async fn sync_dex_for_chain(&self, chain_filter: Option<&str>) -> Result<usize> {
         let run_id = start_sync_run(&self.pool, "dexscreener_all_pairs").await?;
         let start = Instant::now();
-        match sync_dex_pools(&self.pool, &self.http, chain_filter).await {
+        match sync_dex_pools(&self.pool, &self.http, &self.rpc, chain_filter).await {
             Ok(report) => {
                 let ms = start.elapsed().as_millis() as i64;
                 let pairs = report.pairs_saved;
                 if !report.incomplete_chains.is_empty() {
                     let error = format!(
-                        "Incomplete DEX Screener discovery for: {}",
+                        "Incomplete DEX pool discovery for: {}",
                         report.incomplete_chains.join(", ")
                     );
                     finish_sync_run(&self.pool, run_id, "error", pairs as i32, ms, Some(&error))
@@ -145,8 +145,8 @@ impl SyncOrchestrator {
                     return Err(anyhow::anyhow!(error));
                 }
                 finish_sync_run(&self.pool, run_id, "success", pairs as i32, ms, None).await?;
-                info!(pairs, ms, ?chain_filter, "DEX Screener all-pairs sync succeeded");
-                if chain_filter.is_none() || chain_filter != Some("solana") {
+                info!(pairs, ms, ?chain_filter, "DEX all-pairs sync succeeded");
+                if !matches!(chain_filter, Some("solana") | Some("ton")) {
                     let _ = self.sync_pool_fees().await;
                 }
                 Ok(pairs)

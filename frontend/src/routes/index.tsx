@@ -34,16 +34,16 @@ export const Route = createFileRoute('/')({
   },
   head: () =>
     buildSeoHead({
-      title: 'Tokenized Stocks Explorer — Base, Robinhood, Solana, Ethereum & BSC',
+      title: 'Tokenized Stocks Explorer — Base, Robinhood, Solana, X Layer, Ink & More',
       description:
-        'Compare tokenized stocks per Provider × Chain venue across Base, Robinhood Chain, Solana, Ethereum, and BSC: non-blended TVL, 24h DEX volume, all trading pairs, pool fees, and dividend rules.',
+        'Compare tokenized stocks per Provider × Chain venue across Base, Robinhood Chain, Solana, Ethereum, BSC, X Layer (OKX), Ink (Kraken), HyperEVM, and TON: non-blended TVL, 24h DEX volume, all trading pairs, pool fees, and dividend rules.',
       path: '/',
       jsonLd: {
         '@context': 'https://schema.org',
         '@type': 'Dataset',
         name: 'Multi-Chain Tokenized Stocks Liquidity & Dividend Dataset',
         description:
-          'Live Provider × Chain liquidity, on-chain supply, ERC-8056 & Token-2022 multipliers, and all observed DEX pairs across Base, Robinhood Chain, Solana, Ethereum, and BSC.',
+          'Live Provider × Chain liquidity, on-chain supply, ERC-8056, ERC-4626 & Token-2022 multipliers, and all observed DEX pairs across Base, Robinhood Chain, Solana, Ethereum, BSC, X Layer, Ink, HyperEVM, and TON.',
       },
     }),
   component: ExplorerPage,
@@ -125,7 +125,7 @@ function ExplorerPage() {
             Tokenized Stocks
           </h1>
           <p className="mt-0.5 text-xs text-slate-400 sm:text-sm">
-            Non-blended liquidity per <span className="text-slate-200">Provider × Chain</span> across Base, Robinhood Chain, Solana, Ethereum, and BSC.
+            Non-blended liquidity per <span className="text-slate-200">Provider × Chain</span> across Base, Robinhood Chain, Solana, Ethereum, BSC, X Layer, Ink, HyperEVM, and TON.
           </p>
         </div>
         <div className="font-mono text-xs text-slate-500">

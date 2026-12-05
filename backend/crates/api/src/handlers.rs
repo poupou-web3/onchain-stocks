@@ -66,11 +66,14 @@ async fn rpc_health(state: &AppState) -> serde_json::Value {
             return rpc.clone();
         }
     }
-    let (base, robinhood, ethereum, bsc, solana) = tokio::join!(
+    let (base, robinhood, ethereum, bsc, xlayer, ink, hyperevm, solana) = tokio::join!(
         state.rpc.check_chain_health(8453),
         state.rpc.check_chain_health(4663),
         state.rpc.check_chain_health(1),
         state.rpc.check_chain_health(56),
+        state.rpc.check_chain_health(196),
+        state.rpc.check_chain_health(57073),
+        state.rpc.check_chain_health(999),
         tokio::time::timeout(Duration::from_secs(4), state.solana.check_health()),
     );
     let rpc = serde_json::json!({
@@ -78,6 +81,9 @@ async fn rpc_health(state: &AppState) -> serde_json::Value {
         "robinhood": robinhood,
         "ethereum": ethereum,
         "bsc": bsc,
+        "xlayer": xlayer,
+        "ink": ink,
+        "hyperevm": hyperevm,
         "solana": solana.unwrap_or_else(|_| rpc::ChainHealth {
             chain_id: 0,
             healthy: false,

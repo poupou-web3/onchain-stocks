@@ -47,6 +47,10 @@ function ChainDetailPage() {
               { slug: 'solana', label: 'Solana' },
               { slug: 'ethereum', label: 'Ethereum (1)' },
               { slug: 'bsc', label: 'BNB Chain (56)' },
+              { slug: 'xlayer', label: 'X Layer (196)' },
+              { slug: 'ink', label: 'Ink (57073)' },
+              { slug: 'hyperevm', label: 'HyperEVM (999)' },
+              { slug: 'ton', label: 'TON' },
             ] as const
           ).map((c) => (
             <Link
@@ -262,7 +266,9 @@ function ChainDetailPage() {
                         rel="noreferrer"
                         className="text-sky-300 hover:underline"
                       >
-                        DEX Screener
+                        {p.pair_url.includes('geckoterminal.com')
+                          ? 'GeckoTerminal'
+                          : 'DEX Screener'}
                       </a>
                     </td>
                   </tr>

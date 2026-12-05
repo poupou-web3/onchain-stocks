@@ -40,6 +40,21 @@ impl RpcConfig {
             std::env::var("BSC_FALLBACK_RPC_URL")
                 .unwrap_or_else(|_| "https://bsc.drpc.org".to_string()),
         );
+        fallback_urls.insert(
+            196,
+            std::env::var("XLAYER_FALLBACK_RPC_URL")
+                .unwrap_or_else(|_| "https://rpc.xlayer.tech".to_string()),
+        );
+        fallback_urls.insert(
+            57073,
+            std::env::var("INK_FALLBACK_RPC_URL")
+                .unwrap_or_else(|_| "https://rpc-gel.inkonchain.com".to_string()),
+        );
+        fallback_urls.insert(
+            999,
+            std::env::var("HYPEREVM_FALLBACK_RPC_URL")
+                .unwrap_or_else(|_| "https://rpc.hyperliquid.xyz/evm".to_string()),
+        );
 
         Self {
             erpc_base_url,

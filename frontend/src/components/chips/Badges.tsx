@@ -59,6 +59,42 @@ export const CHAIN_META: Record<
     pill: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
     text: 'text-amber-300',
   },
+  xlayer: {
+    name: 'X Layer (OKX)',
+    short: 'X Layer',
+    stable: 'USDG',
+    dot: 'bg-cyan-400',
+    bar: 'bg-cyan-400',
+    pill: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
+    text: 'text-cyan-300',
+  },
+  ink: {
+    name: 'Ink (Kraken)',
+    short: 'Ink',
+    stable: 'USDG',
+    dot: 'bg-fuchsia-400',
+    bar: 'bg-fuchsia-400',
+    pill: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30',
+    text: 'text-fuchsia-300',
+  },
+  hyperevm: {
+    name: 'HyperEVM',
+    short: 'HyperEVM',
+    stable: 'USDC',
+    dot: 'bg-teal-400',
+    bar: 'bg-teal-400',
+    pill: 'bg-teal-500/15 text-teal-300 border-teal-500/30',
+    text: 'text-teal-300',
+  },
+  ton: {
+    name: 'TON',
+    short: 'TON',
+    stable: 'USDT',
+    dot: 'bg-blue-400',
+    bar: 'bg-blue-400',
+    pill: 'bg-blue-500/15 text-blue-300 border-blue-500/30',
+    text: 'text-blue-300',
+  },
 }
 
 export const PROVIDER_SHORT_NAMES: Record<string, string> = {
@@ -235,7 +271,7 @@ export function DepthBadge({ rating }: { rating: string }) {
 export function TruncationNotice({ compact = false }: { compact?: boolean }) {
   return (
     <span
-      title="DEX Screener's /token-pairs endpoint returns at most 30 pools per address. Additional on-chain pools may exist."
+      title="Upstream DEX API returned its per-token pool cap (30 on DEX Screener / 20 on GeckoTerminal). Additional on-chain pools may exist."
       className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300"
     >
       <AlertTriangle className="h-3 w-3 shrink-0" />

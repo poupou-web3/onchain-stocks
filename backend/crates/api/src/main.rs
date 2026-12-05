@@ -1,9 +1,10 @@
 use api::handlers;
 use api::state::AppState;
+use api::uniswap_handlers;
 use axum::routing::{get, post};
 use axum::Router;
 use indexer::SyncOrchestrator;
-use rpc::{ErpcClient, RpcConfig, SolanaRpcClient};
+use rpc::{ErpcClient, RpcConfig, SolanaRpcClient, SwapFeeConfig, UniswapTradingApiClient};
 use sqlx::postgres::PgPoolOptions;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -46,6 +47,14 @@ async fn main() -> anyhow::Result<()> {
 
     let rpc = ErpcClient::new(RpcConfig::from_env())?;
     let solana = SolanaRpcClient::from_env()?;
+    let uniswap = UniswapTradingApiClient::from_env()?;
+    let swap_fee = SwapFeeConfig::from_env();
+    info!(
+        trading_api_enabled = uniswap.is_enabled(),
+        swap_fee_bps = swap_fee.bps,
+        swap_fee_active = swap_fee.is_active(),
+        "Uniswap swap engine initialized (Trading API + on-chain v4/v3/v2 UniversalRouter 2.1.2)"
+    );
     let sync = SyncOrchestrator::new(pool.clone(), rpc.clone(), solana.clone())?;
     let admin_token = std::env::var("ADMIN_TOKEN").ok().filter(|s| !s.trim().is_empty());
     let admin_enabled = admin_token.is_some();
@@ -54,6 +63,8 @@ async fn main() -> anyhow::Result<()> {
         pool: pool.clone(),
         rpc,
         solana,
+        uniswap,
+        swap_fee,
         sync,
         sync_lock: Arc::new(Mutex::new(())),
         admin_token,
@@ -141,7 +152,24 @@ async fn main() -> anyhow::Result<()> {
         )
         .route("/api/v1/compare", get(handlers::compare_stocks))
         .route("/api/v1/issuers", get(handlers::get_issuers))
-        .route("/api/v1/sitemap-data", get(handlers::get_sitemap_data));
+        .route("/api/v1/sitemap-data", get(handlers::get_sitemap_data))
+        .route("/api/v1/uniswap/config", get(uniswap_handlers::get_uniswap_config))
+        .route(
+            "/api/v1/uniswap/check-approval",
+            post(uniswap_handlers::check_approval),
+        )
+        .route(
+            "/api/v1/uniswap/quote",
+            post(uniswap_handlers::get_uniswap_quote),
+        )
+        .route(
+            "/api/v1/uniswap/swap",
+            post(uniswap_handlers::build_uniswap_swap),
+        )
+        .route(
+            "/api/v1/uniswap/order",
+            post(uniswap_handlers::submit_uniswap_order),
+        );
     let app = if admin_enabled {
         app.route("/api/v1/admin/sync", post(handlers::trigger_sync))
     } else {

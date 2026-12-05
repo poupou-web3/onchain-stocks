@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import {
+  ArrowLeftRight,
   BookOpen,
   GitCompareArrows,
   Layers,
@@ -12,6 +13,7 @@ import {
 import { fetchHealth, fetchStocks } from '~/lib/api'
 import { formatUsd } from '~/lib/format'
 import { chainMeta, StockAvatar } from '~/components/chips/Badges'
+import { WalletButton } from '~/components/wallet/WalletButton'
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [searchOpen, setSearchOpen] = useState(false)
@@ -44,6 +46,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       label: 'Explorer',
       icon: TrendingUp,
       active: pathname === '/' || pathname.startsWith('/stocks'),
+    },
+    {
+      key: 'trade',
+      to: '/trade' as const,
+      params: undefined,
+      label: 'Trade',
+      icon: ArrowLeftRight,
+      active: pathname.startsWith('/trade'),
     },
     {
       key: 'compare',
@@ -131,7 +141,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <div
               title={rpcTooltip}
-              className="hidden items-center gap-1.5 rounded-full border border-slate-800 bg-slate-900/70 px-2.5 py-1 text-[11px] text-slate-400 sm:flex"
+              className="hidden items-center gap-1.5 rounded-full border border-slate-800 bg-slate-900/70 px-2.5 py-1 text-[11px] text-slate-400 lg:flex"
             >
               <span
                 className={`h-2 w-2 rounded-full ${rpcHealthy ? 'bg-emerald-400' : 'bg-amber-400'}`}
@@ -140,6 +150,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 RPC {rpcEntries.length > 0 ? `${healthyRpcCount}/${rpcEntries.length}` : ''}
               </span>
             </div>
+
+            <WalletButton />
           </div>
         </div>
       </header>
@@ -152,7 +164,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         aria-label="Mobile navigation"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-800/90 bg-[#0d141c]/95 backdrop-blur-lg pb-safe md:hidden"
       >
-        <div className="grid grid-cols-4">
+        <div className="grid grid-cols-5">
           {navItems.map((item) => {
             const Icon = item.icon
             return (

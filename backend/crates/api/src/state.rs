@@ -1,5 +1,5 @@
 use indexer::SyncOrchestrator;
-use rpc::{ErpcClient, SolanaRpcClient};
+use rpc::{ErpcClient, SolanaRpcClient, SwapFeeConfig, UniswapTradingApiClient};
 use sqlx::PgPool;
 use std::sync::Arc;
 use std::time::Instant;
@@ -10,6 +10,8 @@ pub struct AppState {
     pub pool: PgPool,
     pub rpc: ErpcClient,
     pub solana: SolanaRpcClient,
+    pub uniswap: UniswapTradingApiClient,
+    pub swap_fee: SwapFeeConfig,
     pub sync: SyncOrchestrator,
     pub sync_lock: Arc<Mutex<()>>,
     pub admin_token: Option<String>,

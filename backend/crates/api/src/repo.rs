@@ -955,3 +955,96 @@ pub async fn fetch_sitemap_tickers(pool: &PgPool) -> Result<Vec<(String, DateTim
         .map(|r| (r.get("ticker"), r.get("updated_at")))
         .collect())
 }
+
+/// Fetches observed Uniswap pools (v4, v3, v2) from PostgreSQL touching either token on a given chain.
+pub async fn fetch_observed_uniswap_pools(
+    pool: &PgPool,
+    chain_slug: &str,
+    token_a: &str,
+    token_b: &str,
+) -> Result<Vec<rpc::ObservedUniswapPool>> {
+    let a = token_a.to_ascii_lowercase();
+    let b = token_b.to_ascii_lowercase();
+    let rows = sqlx::query(
+        r#"
+        SELECT
+            dp.pair_address, dp.dex_id, dp.labels,
+            dp.base_token_address, dp.quote_token_address,
+            dp.fee_pips, dp.fee_is_dynamic, dp.tvl_usd
+        FROM dex_pools dp
+        WHERE dp.chain_id = $1
+          AND LOWER(dp.dex_id) LIKE 'uniswap%'
+          AND (
+              LOWER(dp.base_token_address) = $2
+              OR LOWER(dp.quote_token_address) = $2
+              OR LOWER(dp.base_token_address) = $3
+              OR LOWER(dp.quote_token_address) = $3
+          )
+        ORDER BY dp.tvl_usd DESC
+        LIMIT 40
+        "#,
+    )
+    .bind(chain_slug)
+    .bind(&a)
+    .bind(&b)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| rpc::ObservedUniswapPool {
+            pair_address: r.get("pair_address"),
+            dex_id: r.get("dex_id"),
+            labels: r.get("labels"),
+            base_token_address: r.get("base_token_address"),
+            quote_token_address: r.get("quote_token_address"),
+            fee_pips: r.get("fee_pips"),
+            fee_is_dynamic: r.get("fee_is_dynamic"),
+            tvl_usd: r.get("tvl_usd"),
+        })
+        .collect())
+}
+
+/// Looks up StockChain's latest reference/NAV token price (USD) for an EVM deployment address.
+pub async fn fetch_deployment_reference_price(
+    pool: &PgPool,
+    chain_slug: &str,
+    contract_address: &str,
+) -> Result<Option<f64>> {
+    let row = sqlx::query(
+        r#"
+        SELECT
+            td.nav_price_usd,
+            td.token_bid_usd,
+            td.token_ask_usd,
+            td.largest_stable_price_usd,
+            td.largest_pool_price_usd
+        FROM token_deployments td
+        WHERE td.chain_id = $1
+          AND LOWER(td.contract_address) = LOWER($2)
+        LIMIT 1
+        "#,
+    )
+    .bind(chain_slug)
+    .bind(contract_address)
+    .fetch_optional(pool)
+    .await?;
+
+    let Some(r) = row else {
+        return Ok(None);
+    };
+    let bid: Option<f64> = r.get("token_bid_usd");
+    let ask: Option<f64> = r.get("token_ask_usd");
+    let nav: Option<f64> = r.get("nav_price_usd");
+    let stable_spot: Option<f64> = r.get("largest_stable_price_usd");
+    let pool_spot: Option<f64> = r.get("largest_pool_price_usd");
+
+    let price = match (bid, ask) {
+        (Some(b), Some(a)) if b > 0.0 && a > 0.0 => Some((b + a) * 0.5),
+        _ => nav
+            .filter(|&v| v > 0.0)
+            .or_else(|| stable_spot.filter(|&v| v > 0.0))
+            .or_else(|| pool_spot.filter(|&v| v > 0.0)),
+    };
+    Ok(price)
+}

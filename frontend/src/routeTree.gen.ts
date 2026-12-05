@@ -14,6 +14,7 @@ import { Route as CompareRouteImport } from './routes/compare'
 import { Route as IssuersRouteImport } from './routes/issuers'
 import { Route as RobotsDottxtRouteImport } from './routes/robots[.]txt'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
+import { Route as TradeRouteImport } from './routes/trade'
 import { Route as ChainsSlugRouteImport } from './routes/chains.$slug'
 import { Route as StocksTickerRouteImport } from './routes/stocks.$ticker'
 
@@ -42,6 +43,11 @@ const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
   path: '/sitemap.xml',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TradeRoute = TradeRouteImport.update({
+  id: '/trade',
+  path: '/trade',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ChainsSlugRoute = ChainsSlugRouteImport.update({
   id: '/chains/$slug',
   path: '/chains/$slug',
@@ -59,6 +65,7 @@ export interface FileRoutesByFullPath {
   '/issuers': typeof IssuersRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/trade': typeof TradeRoute
   '/chains/$slug': typeof ChainsSlugRoute
   '/stocks/$ticker': typeof StocksTickerRoute
 }
@@ -68,6 +75,7 @@ export interface FileRoutesByTo {
   '/issuers': typeof IssuersRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/trade': typeof TradeRoute
   '/chains/$slug': typeof ChainsSlugRoute
   '/stocks/$ticker': typeof StocksTickerRoute
 }
@@ -78,6 +86,7 @@ export interface FileRoutesById {
   '/issuers': typeof IssuersRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/trade': typeof TradeRoute
   '/chains/$slug': typeof ChainsSlugRoute
   '/stocks/$ticker': typeof StocksTickerRoute
 }
@@ -89,6 +98,7 @@ export interface FileRouteTypes {
     | '/issuers'
     | '/robots.txt'
     | '/sitemap.xml'
+    | '/trade'
     | '/chains/$slug'
     | '/stocks/$ticker'
   fileRoutesByTo: FileRoutesByTo
@@ -98,6 +108,7 @@ export interface FileRouteTypes {
     | '/issuers'
     | '/robots.txt'
     | '/sitemap.xml'
+    | '/trade'
     | '/chains/$slug'
     | '/stocks/$ticker'
   id:
@@ -107,6 +118,7 @@ export interface FileRouteTypes {
     | '/issuers'
     | '/robots.txt'
     | '/sitemap.xml'
+    | '/trade'
     | '/chains/$slug'
     | '/stocks/$ticker'
   fileRoutesById: FileRoutesById
@@ -117,6 +129,7 @@ export interface RootRouteChildren {
   IssuersRoute: typeof IssuersRoute
   RobotsDottxtRoute: typeof RobotsDottxtRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
+  TradeRoute: typeof TradeRoute
   ChainsSlugRoute: typeof ChainsSlugRoute
   StocksTickerRoute: typeof StocksTickerRoute
 }
@@ -158,6 +171,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SitemapDotxmlRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/trade': {
+      id: '/trade'
+      path: '/trade'
+      fullPath: '/trade'
+      preLoaderRoute: typeof TradeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/chains/$slug': {
       id: '/chains/$slug'
       path: '/chains/$slug'
@@ -181,6 +201,7 @@ const rootRouteChildren: RootRouteChildren = {
   IssuersRoute: IssuersRoute,
   RobotsDottxtRoute: RobotsDottxtRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
+  TradeRoute: TradeRoute,
   ChainsSlugRoute: ChainsSlugRoute,
   StocksTickerRoute: StocksTickerRoute,
 }

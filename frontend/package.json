@@ -18,7 +18,9 @@
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "srvx": "1.0.8"
+    "srvx": "1.0.8",
+    "viem": "^2.58.10",
+    "wagmi": "^2.19.5"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

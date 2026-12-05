@@ -5,8 +5,9 @@ import {
   Scripts,
   createRootRouteWithContext,
 } from '@tanstack/react-router'
-import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { AppShell } from '~/components/layout/AppShell'
+import { Web3Provider } from '~/components/wallet/Web3Provider'
 import appCss from '~/styles/app.css?url'
 
 export interface RouterContext {
@@ -56,11 +57,11 @@ function RootDocument() {
         <HeadContent />
       </head>
       <body className="min-h-screen bg-[#0b1117] text-slate-100 antialiased">
-        <QueryClientProvider client={queryClient}>
+        <Web3Provider queryClient={queryClient}>
           <AppShell>
             <Outlet />
           </AppShell>
-        </QueryClientProvider>
+        </Web3Provider>
         <Scripts />
       </body>
     </html>

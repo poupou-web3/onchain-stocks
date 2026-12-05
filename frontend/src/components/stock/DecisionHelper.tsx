@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, CheckCircle2, Compass, ExternalLink, Info } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Compass, ExternalLink, Info, Sparkles } from 'lucide-react'
 import { fetchStockDecision } from '~/lib/api'
 import type { DecisionResult } from '~/lib/types'
 import { formatBps, formatMultiplier, formatUsd } from '~/lib/format'
+import { CHAIN_SLUG_TO_EVM_ID } from '~/lib/web3'
 import { ChainBadge, DepthBadge, DividendChip } from '~/components/chips/Badges'
 
 const ORDER_PRESETS = [500, 5_000, 25_000, 100_000, 500_000]
@@ -19,6 +20,7 @@ export function DecisionHelper({
   onDividendPrefChange,
   jurisdiction,
   onJurisdictionChange,
+  onTradeRoute,
 }: {
   ticker: string
   initialDecision: DecisionResult
@@ -30,6 +32,7 @@ export function DecisionHelper({
   onDividendPrefChange: (v: string) => void
   jurisdiction: string
   onJurisdictionChange: (v: string) => void
+  onTradeRoute?: (deploymentId: number) => void
 }) {
   const [orderSizeInput, setOrderSizeInput] = useState(String(orderSize))
 
@@ -300,8 +303,18 @@ export function DecisionHelper({
             )}
           </div>
 
-          {top.best_pool_url && (
-            <div className="mt-3">
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            {onTradeRoute && top.chain_id in CHAIN_SLUG_TO_EVM_ID && (
+              <button
+                type="button"
+                onClick={() => onTradeRoute(top.deployment_id)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Swap {top.token_symbol} on Uniswap
+              </button>
+            )}
+            {top.best_pool_url && (
               <a
                 href={top.best_pool_url}
                 target="_blank"
@@ -310,8 +323,8 @@ export function DecisionHelper({
               >
                 Inspect deepest pool on DEX Screener <ExternalLink className="h-3.5 w-3.5" />
               </a>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
 

@@ -19,15 +19,24 @@ await serve({
         if (pathname.startsWith('/api/v1/admin/')) {
           return new Response(null, { status: 404 })
         }
-        if (request.method !== 'GET' && request.method !== 'HEAD') {
+        const isUniswapPost =
+          pathname.startsWith('/api/v1/uniswap/') && request.method === 'POST'
+        if (request.method !== 'GET' && request.method !== 'HEAD' && !isUniswapPost) {
           return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } })
         }
         try {
+          const headers = { Accept: 'application/json' }
+          let body = undefined
+          if (isUniswapPost) {
+            headers['Content-Type'] = 'application/json'
+            body = await request.text()
+          }
           const upstream = await fetch(`${apiBase}${pathname}${search}`, {
             method: request.method,
-            headers: { Accept: 'application/json' },
+            headers,
+            body,
             redirect: 'error',
-            signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]),
+            signal: AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]),
           })
           return new Response(upstream.body, {
             status: upstream.status,

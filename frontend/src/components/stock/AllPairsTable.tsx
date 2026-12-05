@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
-import { ChevronDown, ExternalLink, Layers } from 'lucide-react'
+import { ChevronDown, ExternalLink, Layers, Sparkles } from 'lucide-react'
 import type { DexPoolView } from '~/lib/types'
 import { formatFeePips, formatNumber, formatPrice, formatUsd, shortenAddress } from '~/lib/format'
+import { CHAIN_SLUG_TO_EVM_ID, isUniswapDexId } from '~/lib/web3'
 import { ChainBadge, chainMeta, PairCategoryBadge } from '~/components/chips/Badges'
 
 type PairFilter = 'all' | 'canonical_stable' | 'other_stable' | 'crypto' | 'stock_pair' | 'other'
@@ -11,10 +12,12 @@ export function AllPairsTable({
   pools,
   orderSizeUsd,
   ticker,
+  onSwapPool,
 }: {
   pools: DexPoolView[]
   orderSizeUsd: number
   ticker: string
+  onSwapPool?: (pool: DexPoolView) => void
 }) {
   const [categoryFilter, setCategoryFilter] = useState<PairFilter>('all')
   const [chainFilter, setChainFilter] = useState<string>('all')
@@ -227,14 +230,27 @@ export function AllPairsTable({
                         </span>
                       </td>
                       <td className="py-3 text-right">
-                        <a
-                          href={p.pair_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-sky-300 hover:border-sky-500/50"
-                        >
-                          Open <ExternalLink className="h-3 w-3" />
-                        </a>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {onSwapPool &&
+                            p.chain_id in CHAIN_SLUG_TO_EVM_ID &&
+                            isUniswapDexId(p.dex_id) && (
+                              <button
+                                type="button"
+                                onClick={() => onSwapPool(p)}
+                                className="inline-flex items-center gap-1 rounded-md border border-pink-500/40 bg-pink-500/15 px-2 py-1 text-[11px] font-semibold text-pink-200 transition hover:bg-pink-500/25"
+                              >
+                                <Sparkles className="h-3 w-3" /> Swap
+                              </button>
+                            )}
+                          <a
+                            href={p.pair_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-sky-300 hover:border-sky-500/50"
+                          >
+                            Open <ExternalLink className="h-3 w-3" />
+                          </a>
+                        </div>
                       </td>
                     </tr>
                   )
@@ -269,14 +285,27 @@ export function AllPairsTable({
                         </span>
                       </div>
                     </div>
-                    <a
-                      href={p.pair_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="rounded-lg border border-slate-700 bg-slate-900 p-2 text-sky-300"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
+                    <div className="flex items-center gap-1.5">
+                      {onSwapPool &&
+                        p.chain_id in CHAIN_SLUG_TO_EVM_ID &&
+                        isUniswapDexId(p.dex_id) && (
+                          <button
+                            type="button"
+                            onClick={() => onSwapPool(p)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-pink-500/40 bg-pink-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-pink-200"
+                          >
+                            <Sparkles className="h-3 w-3" /> Swap
+                          </button>
+                        )}
+                      <a
+                        href={p.pair_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-lg border border-slate-700 bg-slate-900 p-2 text-sky-300"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
                   </div>
 
                   <div className="mt-3 grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">

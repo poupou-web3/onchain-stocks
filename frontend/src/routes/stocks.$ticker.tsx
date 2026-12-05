@@ -8,9 +8,11 @@ import {
   Check,
   ExternalLink,
   ShieldCheck,
+  Sparkles,
   Star,
 } from 'lucide-react'
 import { ApiHttpError, fetchStockDetail, fetchStockHistory } from '~/lib/api'
+import type { DexPoolView } from '~/lib/types'
 import { useFavorites } from '~/lib/favorites'
 import {
   formatBps,
@@ -22,6 +24,7 @@ import {
   shortenAddress,
 } from '~/lib/format'
 import { buildSeoHead } from '~/lib/seo'
+import { CHAIN_SLUG_TO_EVM_ID, PAY_TOKENS_BY_CHAIN } from '~/lib/web3'
 import {
   ChainBadge,
   DividendChip,
@@ -33,6 +36,10 @@ import { ProviderChainMatrix } from '~/components/stock/ProviderChainMatrix'
 import { AllPairsTable } from '~/components/stock/AllPairsTable'
 import { DividendSimulator } from '~/components/stock/DividendSimulator'
 import { TrendChart } from '~/components/stock/TrendChart'
+import {
+  UniswapSwapWidget,
+  type SwapSelectionOverride,
+} from '~/components/trade/UniswapSwapWidget'
 
 export const Route = createFileRoute('/stocks/$ticker')({
   loader: async ({ params }) => {
@@ -96,6 +103,36 @@ function StockDetailPage() {
   const [dividendPref, setDividendPref] = useState('any')
   const [jurisdiction, setJurisdiction] = useState('non_us')
   const [copiedAddr, setCopiedAddr] = useState<string | null>(null)
+  const [swapOverride, setSwapOverride] = useState<SwapSelectionOverride | null>(null)
+
+  const scrollToSwap = (override: SwapSelectionOverride) => {
+    setSwapOverride({ ...override })
+    requestAnimationFrame(() => {
+      document.getElementById('uniswap-swap-panel')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      })
+    })
+  }
+
+  const handleSwapFromPool = (pool: DexPoolView) => {
+    const depId = pool.matched_deployment_ids[0] ?? null
+    const chainEvmId = CHAIN_SLUG_TO_EVM_ID[pool.chain_id]
+    const payTokens = chainEvmId ? PAY_TOKENS_BY_CHAIN[chainEvmId] : []
+    const matchedQuote = payTokens.find(
+      (t) =>
+        t.address.toLowerCase() === pool.quote_token_address.toLowerCase() ||
+        t.address.toLowerCase() === pool.base_token_address.toLowerCase(),
+    )
+    scrollToSwap({
+      deploymentId: depId,
+      poolId: pool.pair_address,
+      quoteAddress: matchedQuote?.address ?? null,
+      side: 'buy',
+    })
+  }
+
+  const hasEvmDeployment = deployments.some((d) => d.chain_id in CHAIN_SLUG_TO_EVM_ID)
 
   const totalTvl = pools.reduce((sum, pool) => sum + pool.tvl_usd, 0)
   const totalVol = pools.reduce((sum, pool) => sum + pool.volume_24h_usd, 0)
@@ -158,6 +195,16 @@ function StockDetailPage() {
                   <Star className={`h-3.5 w-3.5 ${starred ? 'fill-amber-400 text-amber-400' : ''}`} />
                   {starred ? 'Favorited' : 'Save'}
                 </button>
+                {hasEvmDeployment && (
+                  <button
+                    type="button"
+                    onClick={() => scrollToSwap({ side: 'buy', poolId: null })}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-pink-500/40 bg-pink-500/15 px-3 py-1 text-xs font-semibold text-pink-200 transition hover:bg-pink-500/25"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Trade on Uniswap
+                  </button>
+                )}
                 <span className="rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-xs text-slate-300">
                   {underlying.instrument_type}
                 </span>
@@ -206,6 +253,17 @@ function StockDetailPage() {
       {/* 1. Provider x Chain Liquidity Matrix (Non-blended per chain & provider) */}
       <ProviderChainMatrix ticker={underlying.ticker} venues={venues} />
 
+      {/* 1b. Live Uniswap Swap Panel (Uniswap v4 / v3 / v2 / Trading API + Permit2) */}
+      <UniswapSwapWidget
+        ticker={underlying.ticker}
+        stockName={underlying.name}
+        deployments={deployments}
+        pools={pools}
+        referencePriceUsd={refPrice}
+        selectionOverride={swapOverride}
+        onClearForcedPool={() => setSwapOverride((prev) => (prev ? { ...prev, poolId: null } : null))}
+      />
+
       {/* 2. Interactive Decision Helper */}
       <DecisionHelper
         ticker={underlying.ticker}
@@ -218,6 +276,7 @@ function StockDetailPage() {
         onDividendPrefChange={setDividendPref}
         jurisdiction={jurisdiction}
         onJurisdictionChange={setJurisdiction}
+        onTradeRoute={(deploymentId) => scrollToSwap({ deploymentId, poolId: null, side: 'buy' })}
       />
 
       {/* 2. Side-by-Side Chain & Issuer Deployments */}
@@ -355,6 +414,15 @@ function StockDetailPage() {
                 </div>
 
                 <div className="flex items-center gap-3">
+                  {dep.chain_id in CHAIN_SLUG_TO_EVM_ID && (
+                    <button
+                      type="button"
+                      onClick={() => scrollToSwap({ deploymentId: dep.id, poolId: null, side: 'buy' })}
+                      className="inline-flex items-center gap-1 rounded-md border border-pink-500/40 bg-pink-500/15 px-2 py-0.5 text-[11px] font-semibold text-pink-200 transition hover:bg-pink-500/25"
+                    >
+                      <Sparkles className="h-3 w-3" /> Swap
+                    </button>
+                  )}
                   <a
                     href={
                       dep.chain_id === 'solana'
@@ -385,7 +453,12 @@ function StockDetailPage() {
       </section>
 
       {/* 3. ALL Observed Trading Pairs (Unrestricted — No Limit!) */}
-      <AllPairsTable pools={pools} orderSizeUsd={orderSize} ticker={underlying.ticker} />
+      <AllPairsTable
+        pools={pools}
+        orderSizeUsd={orderSize}
+        ticker={underlying.ticker}
+        onSwapPool={handleSwapFromPool}
+      />
 
       {/* 4. Dividend Mechanics & Optional What-If Calculator */}
       <DividendSimulator

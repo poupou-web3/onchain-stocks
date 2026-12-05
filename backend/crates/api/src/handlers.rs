@@ -14,6 +14,12 @@ use std::time::{Duration, Instant};
 
 pub struct ApiError(anyhow::Error, StatusCode);
 
+impl ApiError {
+    pub fn new(err: anyhow::Error, status: StatusCode) -> Self {
+        Self(err, status)
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let error = if self.1.is_server_error() {

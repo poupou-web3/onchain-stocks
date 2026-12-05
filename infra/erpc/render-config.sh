@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+if [ -f "$ROOT_DIR/.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$ROOT_DIR/.env"
+  set +a
+fi
+
+CONFIG_DIR="$ROOT_DIR/infra/erpc/.generated"
+mkdir -p -m 700 "$CONFIG_DIR"
+CONFIG_PATH="$CONFIG_DIR/erpc.yaml"
+CONFIG_TMP=$(mktemp "$CONFIG_PATH.XXXXXX")
+trap 'rm -f -- "$CONFIG_TMP"' EXIT
+
+cat <<EOF > "$CONFIG_TMP"
+logLevel: ${ERPC_LOG_LEVEL:-info}
+
+server:
+  httpHostV4: 0.0.0.0
+  httpPortV4: 4000
+
+metrics:
+  enabled: true
+  hostV4: 0.0.0.0
+  port: 4001
+
+database:
+  evmJsonRpcCache:
+    connectors:
+      - id: memory-cache
+        driver: memory
+    policies:
+      - connector: memory-cache
+        finality: finalized
+      - connector: memory-cache
+        finality: unfinalized
+        ttl: 5s
+
+projects:
+  - id: main
+    networks:
+      - architecture: evm
+        evm:
+          chainId: 8453
+        alias: base
+        failsafe:
+          timeout:
+            duration: 15s
+          retry:
+            maxAttempts: 3
+            delay: 250ms
+            backoffMaxDelay: 2s
+            backoffFactor: 2
+            jitter: 100ms
+      - architecture: evm
+        evm:
+          chainId: 4663
+        alias: robinhood
+        failsafe:
+          timeout:
+            duration: 15s
+          retry:
+            maxAttempts: 3
+            delay: 250ms
+            backoffMaxDelay: 2s
+            backoffFactor: 2
+            jitter: 100ms
+      - architecture: evm
+        evm:
+          chainId: 1
+        alias: ethereum
+        failsafe:
+          timeout:
+            duration: 15s
+          retry:
+            maxAttempts: 3
+            delay: 250ms
+            backoffMaxDelay: 2s
+            backoffFactor: 2
+            jitter: 100ms
+      - architecture: evm
+        evm:
+          chainId: 56
+        alias: bsc
+        failsafe:
+          timeout:
+            duration: 15s
+          retry:
+            maxAttempts: 3
+            delay: 250ms
+            backoffMaxDelay: 2s
+            backoffFactor: 2
+            jitter: 100ms
+EOF
+
+if [ -n "${ALCHEMY_API_KEY:-}" ] || [ -n "${DRPC_API_KEY:-}" ]; then
+  cat <<EOF >> "$CONFIG_TMP"
+
+    providers:
+EOF
+  if [ -n "${ALCHEMY_API_KEY:-}" ]; then
+    cat <<EOF >> "$CONFIG_TMP"
+      - endpoint: alchemy://${ALCHEMY_API_KEY}
+EOF
+  fi
+  if [ -n "${DRPC_API_KEY:-}" ]; then
+    cat <<EOF >> "$CONFIG_TMP"
+      - endpoint: drpc://${DRPC_API_KEY}
+EOF
+  fi
+fi
+
+cat <<EOF >> "$CONFIG_TMP"
+
+    upstreams:
+EOF
+
+if [ -n "${BASE_CUSTOM_RPC_URL:-}" ]; then
+  cat <<EOF >> "$CONFIG_TMP"
+      - id: base-custom
+        endpoint: ${BASE_CUSTOM_RPC_URL}
+        evm:
+          chainId: 8453
+EOF
+fi
+if [ -n "${ROBINHOOD_CUSTOM_RPC_URL:-}" ]; then
+  cat <<EOF >> "$CONFIG_TMP"
+      - id: robinhood-custom
+        endpoint: ${ROBINHOOD_CUSTOM_RPC_URL}
+        evm:
+          chainId: 4663
+EOF
+fi
+if [ -n "${ETH_CUSTOM_RPC_URL:-}" ]; then
+  cat <<EOF >> "$CONFIG_TMP"
+      - id: eth-custom
+        endpoint: ${ETH_CUSTOM_RPC_URL}
+        evm:
+          chainId: 1
+EOF
+fi
+if [ -n "${BSC_CUSTOM_RPC_URL:-}" ]; then
+  cat <<EOF >> "$CONFIG_TMP"
+      - id: bsc-custom
+        endpoint: ${BSC_CUSTOM_RPC_URL}
+        evm:
+          chainId: 56
+EOF
+fi
+
+cat <<EOF >> "$CONFIG_TMP"
+      # Base (8453)
+      - id: base-drpc-public
+        endpoint: https://base.drpc.org
+        evm:
+          chainId: 8453
+      - id: base-official-public
+        endpoint: https://mainnet.base.org
+        evm:
+          chainId: 8453
+      - id: base-publicnode
+        endpoint: https://base-rpc.publicnode.com
+        evm:
+          chainId: 8453
+      - id: base-1rpc
+        endpoint: https://1rpc.io/base
+        evm:
+          chainId: 8453
+
+      # Robinhood Chain (4663)
+      - id: robinhood-drpc-public
+        endpoint: https://robinhood.drpc.org
+        evm:
+          chainId: 4663
+      - id: robinhood-official-public
+        endpoint: https://rpc.mainnet.chain.robinhood.com
+        evm:
+          chainId: 4663
+
+      # Ethereum Mainnet (1)
+      - id: eth-drpc-public
+        endpoint: https://eth.drpc.org
+        evm:
+          chainId: 1
+      - id: eth-publicnode
+        endpoint: https://ethereum-rpc.publicnode.com
+        evm:
+          chainId: 1
+      - id: eth-llamarpc
+        endpoint: https://eth.llamarpc.com
+        evm:
+          chainId: 1
+      - id: eth-1rpc
+        endpoint: https://1rpc.io/eth
+        evm:
+          chainId: 1
+
+      # BNB Smart Chain (56)
+      - id: bsc-drpc-public
+        endpoint: https://bsc.drpc.org
+        evm:
+          chainId: 56
+      - id: bsc-publicnode
+        endpoint: https://bsc-rpc.publicnode.com
+        evm:
+          chainId: 56
+      - id: bsc-official-public
+        endpoint: https://bsc-dataseed.bnbchain.org
+        evm:
+          chainId: 56
+      - id: bsc-1rpc
+        endpoint: https://1rpc.io/bnb
+        evm:
+          chainId: 56
+EOF
+
+# The host directory is private. The unprivileged container user reads only the mounted file.
+chmod 644 "$CONFIG_TMP"
+mv -f -- "$CONFIG_TMP" "$CONFIG_PATH"
+echo "Rendered $CONFIG_PATH"

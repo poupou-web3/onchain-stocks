@@ -1,0 +1,27 @@
+# Rust
+debug
+target
+**/*.rs.bk
+*.pdb
+rustc-ice-*.txt
+mutants.out*/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+/infra/erpc/.generated/
+
+# Node / TanStack Start
+node_modules/
+frontend/.output/
+frontend/.vinxi/
+frontend/.nitro/
+frontend/dist/
+frontend/.tanstack/
+*.log
+
+# OS / Editor
+.DS_Store
+.idea/
+.vscode/

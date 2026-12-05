@@ -1,0 +1,17 @@
+use indexer::SyncOrchestrator;
+use rpc::{ErpcClient, SolanaRpcClient};
+use sqlx::PgPool;
+use std::sync::Arc;
+use std::time::Instant;
+use tokio::sync::Mutex;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: PgPool,
+    pub rpc: ErpcClient,
+    pub solana: SolanaRpcClient,
+    pub sync: SyncOrchestrator,
+    pub sync_lock: Arc<Mutex<()>>,
+    pub admin_token: Option<String>,
+    pub rpc_health: Arc<Mutex<Option<(Instant, serde_json::Value)>>>,
+}

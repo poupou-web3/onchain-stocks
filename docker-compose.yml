@@ -1,0 +1,39 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: tokenized-stocks-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-stocks}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-stocks_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-tokenized_stocks}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5439}:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-stocks} -d ${POSTGRES_DB:-tokenized_stocks}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  erpc:
+    image: ghcr.io/erpc/erpc:latest
+    container_name: tokenized-stocks-erpc
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4000:4000"
+      - "127.0.0.1:4001:4001"
+    volumes:
+      - type: bind
+        source: ./infra/erpc/.generated/erpc.yaml
+        target: /erpc.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      ALCHEMY_API_KEY: ${ALCHEMY_API_KEY:-}
+      DRPC_API_KEY: ${DRPC_API_KEY:-}
+
+volumes:
+  pg_data:

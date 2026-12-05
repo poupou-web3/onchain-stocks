@@ -1,0 +1,66 @@
+name: Test
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: stockchain-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:stockchain-ci@127.0.0.1:5432/postgres
+      ENABLE_BACKGROUND_SYNC: 'false'
+      ADMIN_TOKEN: ''
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@10.13.1
+      - run: rustup toolchain install stable --profile minimal
+      - name: Test Rust workspace and PostgreSQL persistence
+        working-directory: backend
+        run: |
+          cargo +stable test --workspace --locked
+          cargo +stable test --locked -p indexer --test persistence -- --ignored
+          cargo +stable build --locked -p api
+      - name: Test and build frontend
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm test
+          pnpm build
+      - name: Check production startup and same-origin API
+        env:
+          API_HOST: 127.0.0.1
+          API_PORT: '8080'
+          API_INTERNAL_URL: http://127.0.0.1:8080
+          HOST: 127.0.0.1
+          PORT: '3000'
+        run: |
+          backend/target/debug/api &
+          api_pid=$!
+          node frontend/server.mjs &
+          web_pid=$!
+          trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true' EXIT
+          curl --silent --show-error --fail --retry 10 --retry-connrefused http://127.0.0.1:8080/readyz
+          curl --silent --show-error --fail --retry 10 --retry-connrefused 'http://127.0.0.1:3000/api/v1/stocks?limit=1'
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:3000/stocks/MISSING)" = 404
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' --request POST http://127.0.0.1:8080/api/v1/admin/sync)" = 404

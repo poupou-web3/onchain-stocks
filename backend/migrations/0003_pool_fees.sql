@@ -1,0 +1,3 @@
+ALTER TABLE dex_pools
+    ADD COLUMN IF NOT EXISTS fee_pips INTEGER,
+    ADD COLUMN IF NOT EXISTS fee_is_dynamic BOOLEAN NOT NULL DEFAULT false;

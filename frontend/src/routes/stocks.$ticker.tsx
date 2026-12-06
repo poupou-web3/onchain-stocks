@@ -10,7 +10,7 @@ import { chain, sortChainIds } from '~/lib/chains'
 import { issuerName, issuerRank } from '~/lib/issuers'
 import { cleanStockName } from '~/lib/market'
 import { rankVenues } from '~/lib/estimate'
-import { CHAIN_SLUG_TO_EVM_ID, PAY_TOKENS_BY_CHAIN } from '~/lib/web3'
+import { CHAIN_SLUG_TO_EVM_ID, PAY_TOKENS_BY_CHAIN } from '~/lib/web3Meta'
 import {
   buildTradeVenues,
   LIQUID_VENUE_USD,

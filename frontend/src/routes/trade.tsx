@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
+import { fetchStocks } from '~/lib/api'
 import { chain } from '~/lib/chains'
 import { formatPrice, formatUsd } from '~/lib/format'
 import { buildSeoHead } from '~/lib/seo'
-import { activeChains, marketQuery, type MarketStock } from '~/lib/market'
+import { looksLikeTokenAddress, tradePickerQuery, type TradePickerStock } from '~/lib/market'
 import { stockDetailQuery } from '~/lib/stockQuery'
 import { rankVenues } from '~/lib/estimate'
 import { buildTradeVenues, priceSummary, venueQuoteInput } from '~/lib/venues'
@@ -43,8 +44,8 @@ export const Route = createFileRoute('/trade')({
   },
   loaderDeps: ({ search }) => ({ ticker: search.ticker }),
   loader: async ({ context, deps }) => {
-    const index = await context.queryClient.ensureQueryData(marketQuery)
-    const ticker = deps.ticker ?? index.stocks[0]?.ticker
+    const picker = await context.queryClient.ensureQueryData(tradePickerQuery)
+    const ticker = deps.ticker ?? picker.stocks[0]?.ticker
     if (ticker) {
       await context.queryClient.ensureQueryData(stockDetailQuery(ticker)).catch(() => undefined)
     }
@@ -61,26 +62,21 @@ export const Route = createFileRoute('/trade')({
   component: TradePage,
 })
 
-function chainsOf(s: MarketStock): string[] {
-  const seen = new Set<string>()
-  for (const v of s.venues) if (v.tvl > 0) seen.add(v.chain)
-  return [...seen]
-}
-
-function matches(s: MarketStock, q: string): boolean {
+function matches(s: TradePickerStock, q: string, addressTickers?: Set<string>): boolean {
   if (!q) return true
+  if (addressTickers?.has(s.ticker)) return true
   const needle = q.toLowerCase()
   return (
     s.ticker.toLowerCase().includes(needle) ||
     s.name.toLowerCase().includes(needle) ||
-    s.venues.some((v) => v.address.toLowerCase() === needle || v.symbol.toLowerCase().includes(needle))
+    s.symbols.some((sym) => sym.toLowerCase().includes(needle))
   )
 }
 
 function TradePage() {
   const search = Route.useSearch()
   const { ticker } = Route.useLoaderData()
-  const { data: index } = useQuery(marketQuery)
+  const { data: picker } = useQuery(tradePickerQuery)
   const detailQuery = useQuery({ ...stockDetailQuery(ticker ?? ''), enabled: Boolean(ticker) })
   const detail = detailQuery.data
 
@@ -94,23 +90,39 @@ function TradePage() {
     search.poolId || search.quote ? { poolId: search.poolId ?? null, quoteAddress: search.quote ?? null } : null,
   )
 
+  const trimmedQ = q.trim()
+  const isAddressSearch = looksLikeTokenAddress(trimmedQ)
+  const { data: addressHits } = useQuery({
+    queryKey: ['trade-addr-search', trimmedQ],
+    queryFn: () => fetchStocks({ q: trimmedQ, limit: 15 }),
+    enabled: isAddressSearch,
+    staleTime: 60_000,
+  })
+  const addressTickers = useMemo(
+    () => (addressHits ? new Set(addressHits.items.map((i) => i.ticker)) : undefined),
+    [addressHits],
+  )
+
   // A new stock (or a new link) resets the venue choice.
   useEffect(() => {
     setChosenId(search.deploymentId ?? null)
     setPinned(search.poolId || search.quote ? { poolId: search.poolId ?? null, quoteAddress: search.quote ?? null } : null)
   }, [ticker, search.deploymentId, search.poolId, search.quote])
 
-  const chains = useMemo(() => (index ? activeChains(index) : []), [index])
-  const stocks = index?.stocks ?? []
+  const chains = picker?.chains ?? []
+  const stocks = picker?.stocks ?? []
   const chipCounts = useMemo(() => {
     const counts: Record<string, number> = {}
-    for (const s of stocks) for (const c of chainsOf(s)) counts[c] = (counts[c] ?? 0) + 1
+    for (const s of stocks) for (const c of s.chains) counts[c] = (counts[c] ?? 0) + 1
     return counts
   }, [stocks])
 
   const list = useMemo(
-    () => stocks.filter((s) => (chainFilter === 'all' || chainsOf(s).includes(chainFilter)) && matches(s, q.trim())),
-    [stocks, chainFilter, q],
+    () =>
+      stocks.filter(
+        (s) => (chainFilter === 'all' || s.chains.includes(chainFilter)) && matches(s, trimmedQ, addressTickers),
+      ),
+    [stocks, chainFilter, trimmedQ, addressTickers],
   )
 
   const venues = useMemo(() => (detail ? buildTradeVenues(detail) : []), [detail])
@@ -152,22 +164,22 @@ function TradePage() {
         >
           All chains <span className="num opacity-70">{stocks.length}</span>
         </Link>
-        {chains.map((c) => {
-          const m = chain(c.id)
-          const on = chainFilter === c.id
+        {chains.map((cid) => {
+          const m = chain(cid)
+          const on = chainFilter === cid
           return (
             <Link
-              key={c.id}
+              key={cid}
               to="/trade"
-              search={(prev) => ({ ...prev, chain: c.id, deploymentId: undefined, poolId: undefined, quote: undefined })}
+              search={(prev) => ({ ...prev, chain: cid, deploymentId: undefined, poolId: undefined, quote: undefined })}
               aria-current={on ? 'true' : undefined}
               className={chipCls(on)}
               style={on ? { background: m.tint, borderColor: m.tintLine, color: m.light } : undefined}
               resetScroll={false}
             >
-              <ChainDot id={c.id} />
+              <ChainDot id={cid} />
               {m.short}
-              <span className="num opacity-70">{chipCounts[c.id] ?? 0}</span>
+              <span className="num opacity-70">{chipCounts[cid] ?? 0}</span>
             </Link>
           )
         })}
@@ -193,7 +205,7 @@ function TradePage() {
           <ul className="m-0 max-h-[360px] list-none overflow-y-auto p-0 lg:max-h-[calc(100vh-260px)]">
             {list.slice(0, limit).map((s) => {
               const on = s.ticker === ticker
-              const cs = chainsOf(s)
+              const cs = s.chains
               return (
                 <li key={s.ticker}>
                   <Link
@@ -277,7 +289,7 @@ function TradePage() {
           {detail && ticker ? (
             <TradePanel
               ticker={ticker}
-              stockName={index?.stocks.find((s) => s.ticker === ticker)?.name ?? detail.underlying.name}
+              stockName={picker?.stocks.find((s) => s.ticker === ticker)?.name ?? detail.underlying.name}
               detail={detail}
               ranked={ranked}
               selected={selected}
@@ -294,9 +306,9 @@ function TradePage() {
             <div className="rounded-[14px] border border-line bg-surface p-4 text-[13px] text-dim">Pick a stock to quote a swap.</div>
           )}
           <UniswapContracts />
-          {index && (
+          {picker && (
             <p className="m-0 px-1 text-xs text-muted">
-              {formatUsd(chains.reduce((s, c) => s + c.tvl, 0))} of pool liquidity across {chains.length} chains.{' '}
+              {formatUsd(picker.totalTvl)} of pool liquidity across {chains.length} chains.{' '}
               <Link to="/methodology" className="text-dim hover:text-ink">
                 How venues are ranked
               </Link>

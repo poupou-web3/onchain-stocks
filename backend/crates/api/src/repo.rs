@@ -149,6 +149,7 @@ pub async fn list_issuers(pool: &PgPool) -> Result<Vec<IssuerRecord>> {
             redemption_fee_bps: r.get("redemption_fee_bps"),
             trading_hours_summary: r.get("trading_hours_summary"),
             legal_claim_type: r.get("legal_claim_type"),
+            voting_rights: r.get("voting_rights"),
             custodian: r.get("custodian"),
             security_agent: r.get("security_agent"),
             share_lending_policy: r.get("share_lending_policy"),

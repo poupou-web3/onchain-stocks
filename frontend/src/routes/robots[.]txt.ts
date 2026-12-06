@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { getSiteUrl } from '~/lib/seo'
+import { getSiteUrlFromRequest } from '~/lib/seo'
 
 /** Search and answer-engine crawlers are welcome; server-function and admin endpoints are not pages. */
 const DISALLOW = ['Disallow: /_serverFn/', 'Disallow: /api/v1/admin/']
@@ -8,8 +8,8 @@ const AI_CRAWLERS = ['GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'ClaudeBot', 'Cl
 export const Route = createFileRoute('/robots.txt')({
   server: {
     handlers: {
-      GET: async () => {
-        const site = getSiteUrl()
+      GET: async ({ request }) => {
+        const site = getSiteUrlFromRequest(request)
         const body = [
           'User-agent: *',
           'Allow: /',

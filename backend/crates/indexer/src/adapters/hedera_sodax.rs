@@ -215,7 +215,9 @@ impl CatalogAdapter for HederaSodaxAdapter {
                     },
                     underlying_isin: None,
                     instrument_type: instrument_type.to_string(),
-                    description: (!detail.memo.trim().is_empty()).then(|| detail.memo.trim().to_string()),
+                    // Never write the Hedera HTS spoke memo into the shared underlying company description;
+                    // the spoke memo is already stored in `trading_capabilities.memo` below.
+                    description: None,
                     logo_url: None,
                     contract_address: evm_addr,
                     wrapper_address: None,

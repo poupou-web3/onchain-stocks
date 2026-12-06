@@ -5,7 +5,8 @@ import { marketQuery } from '~/lib/market'
 import { issuersQuery } from '~/lib/stockQuery'
 import { absoluteUrl, buildSeoHead, faqJsonLd, seoUsd } from '~/lib/seo'
 import { listJoin } from '~/components/ui/primitives'
-import { FaqSection, issuerFaq, issuerRows, IssuersView } from '~/components/issuers/IssuersView'
+import { issuerFaq, issuerRows } from '~/components/issuers/issuersData'
+import { FaqSection, IssuersView } from '~/components/issuers/IssuersView'
 import { plural } from '~/lib/format'
 
 export const Route = createFileRoute('/issuers/$id')({

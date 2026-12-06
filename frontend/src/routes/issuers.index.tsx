@@ -4,7 +4,8 @@ import { marketQuery } from '~/lib/market'
 import { issuersQuery } from '~/lib/stockQuery'
 import { buildSeoHead, faqJsonLd, seoUsd } from '~/lib/seo'
 import { listJoin } from '~/components/ui/primitives'
-import { FaqSection, issuerRows, issuersFaq, IssuersView } from '~/components/issuers/IssuersView'
+import { issuerRows, issuersFaq } from '~/components/issuers/issuersData'
+import { FaqSection, IssuersView } from '~/components/issuers/IssuersView'
 
 export const Route = createFileRoute('/issuers/')({
   loader: async ({ context }) => {

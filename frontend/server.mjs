@@ -9,6 +9,12 @@ const serveStatic = staticMiddleware({
 })
 const apiBase = (process.env.API_INTERNAL_URL || process.env.VITE_API_URL || 'http://127.0.0.1:8080')
   .replace(/\/$/, '')
+const configuredSiteUrl = (process.env.VITE_SITE_URL || process.env.SITE_URL || '').trim()
+if (process.env.NODE_ENV === 'production' && (!configuredSiteUrl || configuredSiteUrl.includes('localhost'))) {
+  console.warn(
+    '[stockchain] WARNING: VITE_SITE_URL / SITE_URL is unset or points to localhost in production. Canonical and OG share-image URLs will default to localhost until VITE_SITE_URL is configured.',
+  )
+}
 
 const MAX_PROXY_BODY_BYTES = 256 * 1024 // 256 KiB cap against POST body OOM DoS
 const trustUpstreamProxy = process.env.TRUST_PROXY === 'true' || process.env.TRUST_PROXY === '1'

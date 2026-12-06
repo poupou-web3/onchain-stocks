@@ -161,8 +161,11 @@ export function priceSummary(venues: TradeVenue[]): PriceSummary {
   }
   const all = candidates.map((v) => sharePrice(v)!).sort((a, b) => a - b)
   const rawMedian = all.length ? medianOf(all) : 0
-  // Same rule as the explorer: a venue more than 20% from the median is an outlier.
-  const isOutlier = (v: TradeVenue) => all.length > 2 && Math.abs(sharePrice(v)! / rawMedian - 1) > 0.2
+  // Same rule as the explorer: a venue more than 20% from the median is an outlier;
+  // with exactly 2 liquid venues diverging by >20%, omit the spread symmetrically.
+  const twoVenueDivergence = all.length === 2 && Math.abs(all[1] / all[0] - 1) > 0.2
+  const isOutlier = (v: TradeVenue) =>
+    twoVenueDivergence || (all.length > 2 && Math.abs(sharePrice(v)! / rawMedian - 1) > 0.2)
   const liquid = candidates.filter((v) => !isOutlier(v))
   const outliers = candidates.filter(isOutlier)
   const prices = liquid.map((v) => sharePrice(v)!).sort((a, b) => a - b)

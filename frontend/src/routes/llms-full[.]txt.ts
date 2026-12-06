@@ -1,13 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { fetchChains, fetchIssuers, fetchStocks } from '~/lib/api'
-import { getSiteUrl } from '~/lib/seo'
-import { PERMIT2_ADDRESS, UNISWAP_CONTRACTS_BY_CHAIN } from '~/lib/web3'
+import { getSiteUrlFromRequest } from '~/lib/seo'
+import { PERMIT2_ADDRESS, UNISWAP_CONTRACTS_BY_CHAIN } from '~/lib/web3Meta'
 
 export const Route = createFileRoute('/llms-full.txt')({
   server: {
     handlers: {
-      GET: async () => {
-        const site = getSiteUrl()
+      GET: async ({ request }) => {
+        const site = getSiteUrlFromRequest(request)
         let chainLines: string[] = []
         let issuerLines: string[] = []
         let topStockLines: string[] = []

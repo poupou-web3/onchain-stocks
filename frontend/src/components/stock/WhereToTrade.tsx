@@ -246,6 +246,11 @@ export function WhereToTrade({
                       </span>
                       <span className="num w-14 text-right text-xs text-dim">{formatUsd(v.tvl)}</span>
                     </span>
+                    {m.swap === 'uniswap' && v.outsideRouteUsd > v.routeDepthUsd && v.outsideRouteUsd >= 10_000 && (
+                      <span className="num mt-0.5 block text-right text-[11px] text-warn-soft">
+                        {formatUsd(v.routeDepthUsd)} Uniswap
+                      </span>
+                    )}
                   </td>
                   <td
                     className={`${TD} num text-right text-[13px] ${

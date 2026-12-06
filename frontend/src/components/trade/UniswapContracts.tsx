@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { shortenAddress } from '~/lib/format'
-import { EVM_ID_TO_CHAIN_SLUG, explorerAddressUrl, SUPPORTED_EVM_CHAINS, UNISWAP_CONTRACTS_BY_CHAIN } from '~/lib/web3'
+import { EVM_ID_TO_CHAIN_SLUG, explorerAddressUrl, SUPPORTED_EVM_CHAIN_IDS, UNISWAP_CONTRACTS_BY_CHAIN } from '~/lib/web3Meta'
 import { ChainLabel, ShieldCheckIcon } from '~/components/ui/primitives'
 
 /** The official Uniswap contracts the in-app swap calls, with explorer links. */
@@ -36,17 +36,17 @@ export function UniswapContracts() {
               </tr>
             </thead>
             <tbody>
-              {SUPPORTED_EVM_CHAINS.map((c) => {
-                const k = UNISWAP_CONTRACTS_BY_CHAIN[c.id]
+              {SUPPORTED_EVM_CHAIN_IDS.map((chainId) => {
+                const k = UNISWAP_CONTRACTS_BY_CHAIN[chainId]
                 return (
-                  <tr key={c.id} className="border-t border-row">
+                  <tr key={chainId} className="border-t border-row">
                     <th scope="row" className="py-2 pr-3 text-left font-normal">
-                      <ChainLabel id={EVM_ID_TO_CHAIN_SLUG[c.id]} />
+                      <ChainLabel id={EVM_ID_TO_CHAIN_SLUG[chainId]} />
                     </th>
                     {[k.universalRouter, k.v4PoolManager, k.v4Quoter].map((addr, i) => (
                       <td key={i} className={i === 2 ? 'py-2 pl-2' : 'px-2 py-2'}>
                         <a
-                          href={explorerAddressUrl(c.id, addr)}
+                          href={explorerAddressUrl(chainId, addr)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="font-mono text-mono no-underline hover:text-ink"

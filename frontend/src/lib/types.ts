@@ -65,6 +65,7 @@ export interface IssuerRecord {
   redemption_fee_bps: number | null
   trading_hours_summary: string
   legal_claim_type: string
+  voting_rights?: string
   custodian: string
   security_agent: string | null
   share_lending_policy: string

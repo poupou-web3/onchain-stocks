@@ -66,13 +66,11 @@ describe('venueSpread', () => {
       issuer: `i${i}`,
       chain: 'base',
       symbol: 'T',
-      address: '0x',
       price,
       mult: 1,
       tvl,
       vol: 0,
       pools: 1,
-      truncated: false,
     })),
   })
 
@@ -89,6 +87,17 @@ describe('venueSpread', () => {
 
   it('needs two liquid venues', () => {
     expect(venueSpread(stock([[100, 1e6]])).bps).toBeNull()
+  })
+
+  it('flags 2-venue divergence over 20% symmetrically and averages even-length medians', () => {
+    const diverged = venueSpread(stock([[100, 1e6], [130, 1e6]]))
+    expect(diverged.outlier).toBe(true)
+    expect(diverged.bps).toBeNull()
+
+    // 4 venues: median is (100 + 102) / 2 = 101; 150 is >20% from 101 so it is dropped
+    const four = venueSpread(stock([[99, 1e6], [100, 1e6], [102, 1e6], [150, 1e6]]))
+    expect(four.outlier).toBe(true)
+    expect(four.bps).toBeCloseTo(300, 5)
   })
 })
 

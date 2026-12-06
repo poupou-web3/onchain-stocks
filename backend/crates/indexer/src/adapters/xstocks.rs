@@ -29,7 +29,6 @@ struct XStocksAsset {
     underlying_symbol: Option<String>,
     name: String,
     underlying_isin: Option<String>,
-    description: Option<String>,
     logo: Option<String>,
     #[serde(default)]
     is_trading_halted: bool,
@@ -140,12 +139,6 @@ impl CatalogAdapter for XStocksAdapter {
                     "Unclassified"
                 };
 
-                let description = a
-                    .description
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(ToOwned::to_owned);
                 let logo_url = a
                     .logo
                     .as_deref()
@@ -184,10 +177,10 @@ impl CatalogAdapter for XStocksAdapter {
                         chain_id: chain_id.to_string(),
                         issuer_id: "xstocks".to_string(),
                         underlying_ticker: ticker.clone(),
-                        underlying_name: a.name.clone(),
+                        underlying_name: a.name.trim().strip_suffix(" xStock").unwrap_or(a.name.trim()).to_string(),
                         underlying_isin: a.underlying_isin.clone().filter(|s| !s.is_empty()),
                         instrument_type: instrument_type.to_string(),
-                        description: description.clone(),
+                        description: None,
                         logo_url: logo_url.clone(),
                         contract_address,
                         wrapper_address,

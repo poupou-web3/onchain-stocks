@@ -12,7 +12,35 @@ export const OG_IMAGE_PATH = '/og/cover.png'
 
 export function getSiteUrl(): string {
   if (typeof window !== 'undefined') return window.location.origin
-  return (process.env.VITE_SITE_URL || 'http://localhost:3000').replace(/\/$/, '')
+  const envUrl = (process.env.VITE_SITE_URL || process.env.SITE_URL || '').trim()
+  return (envUrl || 'http://localhost:3000').replace(/\/$/, '')
+}
+
+/**
+ * Resolves the canonical origin for server endpoints (/robots.txt, /sitemap.xml, /llms.txt).
+ * Prefers explicit VITE_SITE_URL / SITE_URL, falling back to the incoming request's Host
+ * when deployed without env config so crawlers never receive localhost links.
+ */
+export function getSiteUrlFromRequest(request?: Request): string {
+  const envUrl = (process.env.VITE_SITE_URL || process.env.SITE_URL || '').trim().replace(/\/$/, '')
+  if (envUrl && !envUrl.includes('localhost')) return envUrl
+  if (request) {
+    try {
+      const url = new URL(request.url)
+      const fwdHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim()
+      const host = (fwdHost || request.headers.get('host') || url.host).trim()
+      if (host && /^[a-z0-9.-]+(?::\d+)?$/i.test(host)) {
+        const fwdProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase()
+        const proto = fwdProto === 'http' || fwdProto === 'https' ? fwdProto : url.protocol.replace(/:$/, '')
+        if (proto === 'http' || proto === 'https') {
+          return `${proto}://${host}`
+        }
+      }
+    } catch {
+      // Fall through to envUrl / default
+    }
+  }
+  return envUrl || 'http://localhost:3000'
 }
 
 export function absoluteUrl(path: string): string {
@@ -92,7 +120,7 @@ export function siteJsonLd(): JsonLd[] {
       '@id': `${url}/#organization`,
       name: SITE_NAME,
       url,
-      logo: absoluteUrl('/icons/icon.svg'),
+      logo: absoluteUrl('/icons/icon-512.png'),
     },
     {
       '@context': 'https://schema.org',

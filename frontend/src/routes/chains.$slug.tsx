@@ -6,7 +6,8 @@ import { chainProfileQuery } from '~/lib/chainProfile'
 import { buildSeoHead, faqJsonLd, seoUsd } from '~/lib/seo'
 import { listJoin } from '~/components/ui/primitives'
 import { issuerName } from '~/lib/issuers'
-import { chainFacts, ChainsView } from '~/components/chains/ChainsView'
+import { chainFacts } from '~/components/chains/chainsData'
+import { ChainsView } from '~/components/chains/ChainsView'
 
 export const Route = createFileRoute('/chains/$slug')({
   loader: async ({ context, params }) => {

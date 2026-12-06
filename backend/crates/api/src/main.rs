@@ -75,6 +75,14 @@ async fn main() -> anyhow::Result<()> {
         .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
         .unwrap_or(false);
     let x402_config = X402Config::from_env(swap_fee.recipient);
+    if site_url.contains("localhost")
+        && (trust_proxy || x402_config.mode != x402::X402Mode::Disabled)
+    {
+        tracing::warn!(
+            %site_url,
+            "SITE_URL/VITE_SITE_URL still points to localhost; set SITE_URL before deploying so OpenAPI, MCP, and x402 manifests publish canonical production URLs"
+        );
+    }
     info!(
         x402_mode = x402_config.mode.as_str(),
         base_rail = x402_config.base_rail.is_some(),

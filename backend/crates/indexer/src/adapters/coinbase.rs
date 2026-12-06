@@ -27,7 +27,6 @@ struct CoinbaseToken {
     nav_price: Option<f64>,
     nav_price_updated_at: Option<DateTime<Utc>>,
     redeem_paused: Option<bool>,
-    description: Option<String>,
     first_mint_date: Option<DateTime<Utc>>,
 }
 
@@ -88,7 +87,8 @@ impl CatalogAdapter for CoinbaseBaseAdapter {
                 underlying_name: t.name.clone(),
                 underlying_isin: t.isin.filter(|s| !s.is_empty()),
                 instrument_type: instrument_type.to_string(),
-                description: t.description.filter(|s| !s.is_empty()),
+                // Coinbase API descriptions are Coinbase-specific ("About <X> (Coinbase Tokenized Stock)...").
+                description: None,
                 logo_url: t.icon_url.filter(|s| !s.is_empty()),
                 contract_address: t.contract_address.to_lowercase(),
                 wrapper_address: None,

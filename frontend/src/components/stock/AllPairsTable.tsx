@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { DexPoolView } from '~/lib/types'
 import { formatFeePips, formatNumber, formatPrice, formatUsd, shortenAddress } from '~/lib/format'
-import { CHAIN_SLUG_TO_EVM_ID, isUniswapDexId } from '~/lib/web3'
+import { CHAIN_SLUG_TO_EVM_ID, isUniswapDexId } from '~/lib/web3Meta'
 import { chain, sortChainIds } from '~/lib/chains'
 import { ArrowUpRightIcon, ChainDot } from '~/components/ui/primitives'
 

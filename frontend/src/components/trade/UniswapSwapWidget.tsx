@@ -101,19 +101,7 @@ function protocolBadgeStyle(source: string): { label: string; className: string 
   }
 }
 
-export function UniswapSwapWidget({
-  ticker,
-  stockName,
-  deployments,
-  pools = [],
-  referencePriceUsd,
-  selectionOverride,
-  onClearForcedPool,
-  compact = false,
-  onSideChange,
-  onDeploymentChange,
-  belowQuote,
-}: {
+export interface UniswapSwapWidgetProps {
   ticker: string
   stockName?: string
   deployments: TokenDeploymentView[]
@@ -128,7 +116,21 @@ export function UniswapSwapWidget({
   onDeploymentChange?: (deploymentId: number) => void
   /** Rendered between the quote and the main button, e.g. a better-venue hint. */
   belowQuote?: ReactNode
-}) {
+}
+
+export function UniswapSwapWidget({
+  ticker,
+  stockName,
+  deployments,
+  pools = [],
+  referencePriceUsd,
+  selectionOverride,
+  onClearForcedPool,
+  compact = false,
+  onSideChange,
+  onDeploymentChange,
+  belowQuote,
+}: UniswapSwapWidgetProps) {
   const [mounted, setMounted] = useState(false)
   useEffect(() => setMounted(true), [])
 

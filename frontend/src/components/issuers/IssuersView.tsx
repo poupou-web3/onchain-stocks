@@ -1,112 +1,14 @@
 import { Link } from '@tanstack/react-router'
 import type { IssuerRecord } from '~/lib/types'
-import { chain, sortChainIds } from '~/lib/chains'
+import { chain } from '~/lib/chains'
 import { formatPrice, formatUsd, plural } from '~/lib/format'
-import { accessLabel, dividendShort, issuerName, issuerRank } from '~/lib/issuers'
-import { issuerTotals, type MarketIndex, type MarketStock } from '~/lib/market'
-import { ArrowUpRightIcon, ChainDot, ChainLabel, listJoin, Monogram, pct, SegmentStrip } from '~/components/ui/primitives'
+import { accessLabel, dividendShort, issuerName } from '~/lib/issuers'
+import type { MarketIndex, MarketStock } from '~/lib/market'
+import { ArrowUpRightIcon, ChainDot, ChainLabel, listJoin, pct, SegmentStrip } from '~/components/ui/primitives'
+import { IssuerLogo } from '~/components/issuers/IssuerLogo'
+import { issuerRows, type IssuerRow } from './issuersData'
 
-/* ------------------------------------------------------------------ */
-/* Facts shared by the page, its FAQ and its JSON-LD                   */
-/* ------------------------------------------------------------------ */
-
-export interface IssuerRow {
-  id: string
-  name: string
-  record: IssuerRecord | null
-  tvl: number
-  vol: number
-  byChain: Array<{ id: string; tvl: number; vol: number }>
-  liveStocks: number
-  deployments: number
-  chainsListed: string[]
-  example: string | null
-  dividendMode: string
-  terminated: boolean
-}
-
-function exampleSymbol(stocks: MarketStock[], issuer: string): string | null {
-  const tsla = stocks.find((s) => s.ticker === 'TSLA')?.venues.find((v) => v.issuer === issuer)
-  if (tsla) return tsla.symbol
-  let best: { symbol: string; tvl: number } | null = null
-  for (const s of stocks) for (const v of s.venues) if (v.issuer === issuer && (!best || v.tvl > best.tvl)) best = v
-  return best?.symbol ?? null
-}
-
-export function issuerRows(index: MarketIndex, records: IssuerRecord[]): IssuerRow[] {
-  const totals = issuerTotals(index.stocks)
-  const ids = new Set([...index.issuers.map((i) => i.id), ...Object.keys(totals)])
-  return [...ids]
-    .map((id): IssuerRow => {
-      const t = totals[id]
-      const mi = index.issuers.find((i) => i.id === id)
-      const record = records.find((r) => r.id === id) ?? null
-      return {
-        id,
-        name: issuerName(id, record?.name ?? mi?.name),
-        record,
-        tvl: t?.tvl ?? 0,
-        vol: t?.vol ?? 0,
-        byChain: sortChainIds(Object.keys(t?.byChain ?? {}))
-          .map((c) => ({ id: c, ...t!.byChain[c] }))
-          .filter((c) => c.tvl > 0)
-          .sort((a, b) => b.tvl - a.tvl),
-        liveStocks: t?.liveStocks ?? 0,
-        deployments: mi?.deployments ?? record?.active_deployments_count ?? 0,
-        chainsListed: sortChainIds(mi?.chains ?? record?.chains_active ?? []),
-        example: exampleSymbol(index.stocks, id),
-        dividendMode: mi?.dividendMode ?? record?.dividend_mode ?? '',
-        terminated: (mi?.status ?? record?.status) === 'terminated',
-      }
-    })
-    .filter((r) => !r.terminated || r.tvl > 0)
-    .sort((a, b) => b.tvl - a.tvl || issuerRank(a.id) - issuerRank(b.id))
-}
-
-export function issuersFaq(rows: IssuerRow[]): Array<{ q: string; a: string }> {
-  const live = rows.filter((r) => r.tvl > 0)
-  const reinvest = rows.filter((r) => r.dividendMode && r.dividendMode !== 'cash_stablecoin_kyc' && r.dividendMode !== 'terminated')
-  const cash = rows.filter((r) => r.dividendMode === 'cash_stablecoin_kyc')
-  const total = live.reduce((s, r) => s + r.tvl, 0)
-  return [
-    {
-      q: 'Who issues tokenized stocks?',
-      a: `${rows.length} issuers: ${listJoin(rows.map((r) => r.name))}. ${live[0] ? `${live[0].name} has the most DEX liquidity, ${formatUsd(live[0].tvl)} (${pct(live[0].tvl, total, 0)} of the total).` : ''}`,
-    },
-    {
-      q: 'Do tokenized stocks pay dividends?',
-      a: `${reinvest.length ? `${listJoin(reinvest.map((r) => r.name))} reinvest dividends: a balance multiplier grows each holding, so the token tracks total return.` : ''}${cash.length ? ` ${listJoin(cash.map((r) => r.name))} pays dividends in cash, in USD+, to KYC-approved wallets.` : ''}`.trim(),
-    },
-    {
-      q: 'Do I need KYC to buy tokenized stocks?',
-      a: 'Not to swap in a DEX pool: that needs only a wallet. Minting and redeeming with the issuer usually needs KYC, and issuers exclude some countries, the US included for several of them. Each issuer’s terms say who is eligible.',
-    },
-    {
-      q: 'Are two tokens of the same stock interchangeable?',
-      a: 'No. Each issuer’s token is a separate asset with its own legal claim, custody and pools. TSLAon (Ondo) and TSLAx (xStocks) both track Tesla but trade in different pools at slightly different prices.',
-    },
-  ]
-}
-
-export function issuerFaq(row: IssuerRow): Array<{ q: string; a: string }> {
-  const r = row.record
-  const out: Array<{ q: string; a: string }> = []
-  if (r?.legal_claim_type) out.push({ q: `What do ${row.name} token holders own?`, a: `${r.legal_claim_type}.${r.custodian ? ` Custody: ${r.custodian}.` : ''}`.replace('..', '.') })
-  if (r) {
-    out.push({
-      q: `Who can mint and redeem ${row.name} tokens?`,
-      a: `${accessLabel(r.primary_access_type)}${r.primary_min_usd != null ? `, minimum ${formatUsd(r.primary_min_usd, false)}` : ''}. ${r.buying_minting_summary || ''}`.trim(),
-    })
-  }
-  if (r?.dividend_details) out.push({ q: `How does ${row.name} handle dividends?`, a: r.dividend_details })
-  out.push({
-    q: `Where do ${row.name} tokens trade?`,
-    a: row.byChain.length
-      ? `In DEX pools on ${listJoin(row.byChain.map((c) => chain(c.id).name))}, holding ${formatUsd(row.tvl)} of liquidity across ${plural(row.liveStocks, 'stock')}.`
-      : `${row.name} tokens have no DEX pools. You mint and redeem through ${row.name} directly.`,
-  })
-  return out
-}
+export type { IssuerRow }
 
 /* ------------------------------------------------------------------ */
 /* View                                                                */
@@ -170,6 +72,7 @@ export function IssuersView({ index, records, id }: { index: MarketIndex; record
     ['Token format', sel.example ? `${sel.example}${showcase && sel.example.startsWith(showcase.ticker) ? ` for ${showcase.name}` : ''}` : null, true],
     ['Token standard', standards],
     ['What you hold', r?.legal_claim_type ?? null],
+    ['Voting rights', r?.voting_rights || null],
     ['Backing and custody', r?.custodian ?? null],
     ['Dividends', r?.dividend_chip_label || (sel.dividendMode ? dividendShort(sel.dividendMode) : null)],
     ['Mint and redeem', r ? `${accessLabel(r.primary_access_type)}${r.primary_min_usd != null ? `, minimum ${formatUsd(r.primary_min_usd, false)}` : ''}` : null],
@@ -233,7 +136,7 @@ export function IssuersView({ index, records, id }: { index: MarketIndex; record
               <caption className="sr-only">{showcase.ticker} tokens by issuer and chain</caption>
               <tbody>
                 {showcaseVenues.map((v) => (
-                  <tr key={`${v.issuer}-${v.chain}-${v.address}`} className="border-t border-row">
+                  <tr key={`${v.issuer}-${v.chain}-${v.symbol}`} className="border-t border-row">
                     <th scope="row" className="w-[84px] py-2 pr-2 text-left font-mono text-xs font-normal text-ink">
                       {v.symbol}
                     </th>
@@ -296,7 +199,7 @@ export function IssuersView({ index, records, id }: { index: MarketIndex; record
                         resetScroll={false}
                         className="flex min-w-0 items-center gap-2.5 text-ink no-underline"
                       >
-                        <Monogram text={row.name.slice(0, 2).toUpperCase()} size={32} />
+                        <IssuerLogo id={row.id} name={row.name} size={32} />
                         <span className="min-w-0">
                           <span className="block font-semibold hover:underline">{row.name}</span>
                           <span className="block font-mono text-xs text-muted">{pools && row.example ? `e.g. ${row.example}` : 'No DEX token'}</span>
@@ -337,7 +240,7 @@ export function IssuersView({ index, records, id }: { index: MarketIndex; record
       {/* Selected issuer */}
       <section aria-labelledby="issuer-h" className="overflow-hidden rounded-xl border border-line bg-surface">
         <div className="flex flex-wrap items-center gap-3.5 border-b border-row px-4 py-5 sm:px-6">
-          <Monogram text={sel.name.slice(0, 2).toUpperCase()} size={48} />
+          <IssuerLogo id={sel.id} name={sel.name} size={48} />
           <div className="min-w-0 flex-[1_1_260px]">
             <h2 id="issuer-h" className="m-0 text-[22px] font-semibold leading-tight tracking-[-0.01em]">
               {sel.name}

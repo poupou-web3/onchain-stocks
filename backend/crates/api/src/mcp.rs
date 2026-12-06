@@ -446,7 +446,7 @@ fn handle_prompt_get(id: Option<Value>, params: Option<Value>, site_url: &str) -
                         "content": {
                             "type": "text",
                             "text": format!(
-                                "Use StockChain's compare_stock_basket tool for tickers [{tickers}] with total_order_usd={total}. Identify the best single-chain venue, call out weakest pool liquidity bottlenecks, and link to {site_url}/compare."
+                                "Use StockChain's compare_stock_basket tool for tickers [{tickers}] with total_order_usd={total}. Identify the best single-chain venue, call out weakest pool liquidity bottlenecks, and include the returned compare_url ({site_url}/compare?chains=...) and per-stock {site_url}/stocks/{{ticker}} links."
                             )
                         }
                     }]

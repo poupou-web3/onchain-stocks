@@ -71,6 +71,8 @@ pub struct IssuerRecord {
     pub redemption_fee_bps: Option<f64>,
     pub trading_hours_summary: String,
     pub legal_claim_type: String,
+    #[serde(default)]
+    pub voting_rights: String,
     pub custodian: String,
     pub security_agent: Option<String>,
     pub share_lending_policy: String,

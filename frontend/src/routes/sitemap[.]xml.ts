@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { fetchIssuers, fetchSitemapData } from '~/lib/api'
-import { getSiteUrl } from '~/lib/seo'
+import { getSiteUrlFromRequest } from '~/lib/seo'
 
 const FALLBACK_CHAINS = ['base', 'robinhood', 'solana', 'ethereum', 'bsc', 'hedera', 'xlayer', 'ink', 'hyperevm', 'ton']
 
@@ -11,8 +11,8 @@ function url(loc: string, changefreq: string, priority: string, lastmod?: string
 export const Route = createFileRoute('/sitemap.xml')({
   server: {
     handlers: {
-      GET: async () => {
-        const site = getSiteUrl()
+      GET: async ({ request }) => {
+        const site = getSiteUrlFromRequest(request)
         let chains = FALLBACK_CHAINS
         let tickers: Array<{ ticker: string; updated_at: string }> = []
         let issuers: string[] = []

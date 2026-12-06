@@ -18,15 +18,13 @@ export interface MarketVenue {
   issuer: string
   chain: string
   symbol: string
-  address: string
   /** Token price in USD from its deepest pool. */
-  price: number | null
-  /** Shares per token (dividend multiplier). Divide price by it to compare venues. */
-  mult: number
+  price?: number | null
+  /** Shares per token (dividend multiplier), omitted when 1. Divide price by it to compare venues. */
+  mult?: number
   tvl: number
   vol: number
   pools: number
-  truncated: boolean
 }
 
 export interface MarketStock {
@@ -38,8 +36,24 @@ export interface MarketStock {
   tvl: number
   vol: number
   pools: number
-  /** Deepest first. */
+  /** Live venues with at least one observed DEX pool, deepest first. */
   venues: MarketVenue[]
+}
+
+export interface TradePickerStock {
+  ticker: string
+  name: string
+  logo: string | null
+  price: number | null
+  tvl: number
+  chains: string[]
+  symbols: string[]
+}
+
+export interface TradePickerIndex {
+  chains: string[]
+  totalTvl: number
+  stocks: TradePickerStock[]
 }
 
 export interface MarketChain {
@@ -72,6 +86,8 @@ export interface MarketIndex {
 }
 
 const round = (n: number) => (n >= 100 ? Math.round(n) : Math.round(n * 100) / 100)
+const roundPrice = (n: number | null | undefined) =>
+  n != null && Number.isFinite(n) && n > 0 ? Math.round(n * 10_000) / 10_000 : null
 
 export function cleanStockName(name: string): string {
   return name
@@ -87,23 +103,26 @@ function compactStock(item: StockListItem): MarketStock {
     name: cleanStockName(item.name),
     type: item.instrument_type,
     logo: item.logo_url,
-    price: item.reference_price_usd,
+    price: roundPrice(item.reference_price_usd),
     tvl: round(item.total_all_tvl_usd),
     vol: round(item.total_all_volume_24h_usd),
     pools: item.total_observed_pools,
     venues: item.venues
-      .map((v) => ({
-        issuer: v.issuer_id,
-        chain: v.chain_id,
-        symbol: v.token_symbol,
-        address: v.contract_address,
-        price: v.best_price_usd,
-        mult: v.ui_multiplier || 1,
-        tvl: round(v.all_tvl_usd),
-        vol: round(v.all_volume_24h_usd),
-        pools: v.observed_pool_count,
-        truncated: v.is_dex_truncated,
-      }))
+      .filter((v) => v.observed_pool_count > 0 || v.all_tvl_usd > 0)
+      .map((v): MarketVenue => {
+        const price = roundPrice(v.best_price_usd)
+        const mult = v.ui_multiplier && v.ui_multiplier !== 1 ? Math.round(v.ui_multiplier * 1e6) / 1e6 : undefined
+        return {
+          issuer: v.issuer_id,
+          chain: v.chain_id,
+          symbol: v.token_symbol,
+          ...(price != null ? { price } : {}),
+          ...(mult != null ? { mult } : {}),
+          tvl: round(v.all_tvl_usd),
+          vol: round(v.all_volume_24h_usd),
+          pools: v.observed_pool_count,
+        }
+      })
       .sort((a, b) => b.tvl - a.tvl),
   }
 }
@@ -164,7 +183,7 @@ async function buildMarketIndex(): Promise<MarketIndex> {
   }
 }
 
-export const getMarketIndex = createServerFn({ method: 'GET' }).handler(async (): Promise<MarketIndex> => {
+async function getCachedMarketIndex(): Promise<MarketIndex> {
   if (cache && Date.now() - cache.at < TTL_MS) return cache.value
   if (!inflight) {
     inflight = buildMarketIndex()
@@ -183,6 +202,28 @@ export const getMarketIndex = createServerFn({ method: 'GET' }).handler(async ()
     if (cache) return cache.value
     throw error
   }
+}
+
+export const getMarketIndex = createServerFn({ method: 'GET' }).handler(async (): Promise<MarketIndex> => {
+  return getCachedMarketIndex()
+})
+
+export const getTradePickerIndex = createServerFn({ method: 'GET' }).handler(async (): Promise<TradePickerIndex> => {
+  const index = await getCachedMarketIndex()
+  const liveChains = activeChains(index)
+  return {
+    chains: liveChains.map((c) => c.id),
+    totalTvl: liveChains.reduce((sum, c) => sum + c.tvl, 0),
+    stocks: index.stocks.map((s) => ({
+      ticker: s.ticker,
+      name: s.name,
+      logo: s.logo,
+      price: s.price,
+      tvl: s.tvl,
+      chains: [...new Set(s.venues.filter((v) => v.tvl > 0).map((v) => v.chain))],
+      symbols: [...new Set(s.venues.map((v) => v.symbol))],
+    })),
+  }
 })
 
 /** Shared across explorer, chains, issuers and compare so navigation reuses one fetch. */
@@ -191,6 +232,19 @@ export const marketQuery = queryOptions({
   queryFn: () => getMarketIndex(),
   staleTime: 60_000,
 })
+
+/** Lightweight stock picker index for /trade (~90% smaller SSR payload than marketQuery). */
+export const tradePickerQuery = queryOptions({
+  queryKey: ['trade-picker'],
+  queryFn: () => getTradePickerIndex(),
+  staleTime: 60_000,
+})
+
+/** Returns true if a search string looks like an EVM 0x address or Solana mint address. */
+export function looksLikeTokenAddress(q: string): boolean {
+  const s = q.trim()
+  return /^0x[a-f0-9]{6,}$/i.test(s) || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s)
+}
 
 /* ------------------------------------------------------------------ */
 /* Derived figures, shared by every page that reads the index.         */
@@ -232,7 +286,18 @@ export function venueSpread(stock: MarketStock): SpreadInfo {
     .map((v) => (v.price as number) / (v.mult || 1))
   if (prices.length < 2) return { bps: null, outlier: false, venues: prices.length }
   const sorted = [...prices].sort((a, b) => a - b)
-  const median = sorted[Math.floor(sorted.length / 2)]
+  const mid = Math.floor(sorted.length / 2)
+  const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+
+  // With only 2 venues, treat >20% divergence symmetrically rather than guessing which is right.
+  if (sorted.length === 2) {
+    if (Math.abs(sorted[1] / sorted[0] - 1) > 0.2) {
+      return { bps: null, outlier: true, venues: prices.length }
+    }
+    const ref = stock.price && stock.price > 0 ? stock.price : median
+    return { bps: ((sorted[1] - sorted[0]) / ref) * 10_000, outlier: false, venues: prices.length }
+  }
+
   const outlier = sorted.some((p) => Math.abs(p / median - 1) > 0.2)
   const kept = outlier ? sorted.filter((p) => Math.abs(p / median - 1) <= 0.2) : sorted
   if (kept.length < 2) return { bps: null, outlier, venues: prices.length }

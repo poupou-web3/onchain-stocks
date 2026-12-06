@@ -56,6 +56,10 @@ pub struct RouteEvaluation {
     pub observed_pool_count: i32,
     pub all_tvl_usd: f64,
     pub all_volume_24h_usd: f64,
+    #[serde(default)]
+    pub uniswap_reachable_stable_tvl_usd: Option<f64>,
+    #[serde(default)]
+    pub outside_uniswap_stable_tvl_usd: f64,
     pub price_vs_reference_bps: Option<f64>,
     pub dividend_mode: String,
     pub dividend_chip_label: String,
@@ -75,6 +79,24 @@ pub struct DecisionResult {
     pub top_recommendation: Option<RouteEvaluation>,
     pub routes: Vec<RouteEvaluation>,
     pub global_notes: Vec<String>,
+}
+
+fn is_uniswap_evm_chain(chain_id: &str) -> bool {
+    matches!(
+        chain_id.to_ascii_lowercase().as_str(),
+        "base" | "robinhood" | "ethereum" | "bsc"
+    )
+}
+
+fn is_uniswap_dex(dex_id: &str) -> bool {
+    let lower = dex_id.to_ascii_lowercase();
+    lower == "uniswap" || lower.starts_with("uniswap-") || lower.starts_with("uniswap_")
+}
+
+fn is_stable_pool(pool: &DexPoolView) -> bool {
+    pool.is_canonical_stable_pair
+        || pool.pair_category == "canonical_stable"
+        || pool.pair_category == "other_stable"
 }
 
 pub fn evaluate_routes(
@@ -112,8 +134,25 @@ pub fn evaluate_routes(
 
         // Find deepest canonical stablecoin pair
         let best_stable_pool = fresh_pools
+            .clone()
             .filter(|p| p.is_canonical_stable_pair)
             .max_by(|a, b| a.tvl_usd.total_cmp(&b.tvl_usd));
+
+        let (uniswap_reachable_stable_tvl_usd, outside_uniswap_stable_tvl_usd) =
+            if is_uniswap_evm_chain(&dep.chain_id) {
+                let mut uni_stable = 0.0;
+                let mut non_uni_stable = 0.0;
+                for p in fresh_pools.clone().filter(|p| is_stable_pool(p)) {
+                    if is_uniswap_dex(&p.dex_id) {
+                        uni_stable += p.tvl_usd;
+                    } else {
+                        non_uni_stable += p.tvl_usd;
+                    }
+                }
+                (Some(uni_stable), non_uni_stable)
+            } else {
+                (None, 0.0)
+            };
 
         let best_any_tvl = best_any_pool.map(|p| p.tvl_usd);
         let best_stable_tvl = best_stable_pool.map(|p| p.tvl_usd);
@@ -124,6 +163,16 @@ pub fn evaluate_routes(
         let mut score: i32 = 50;
         let mut highlights = Vec::new();
         let mut warnings = Vec::new();
+
+        if let Some(uni_tvl) = uniswap_reachable_stable_tvl_usd {
+            if outside_uniswap_stable_tvl_usd > uni_tvl && outside_uniswap_stable_tvl_usd >= 10_000.0
+            {
+                warnings.push(format!(
+                    "Mostly outside Uniswap: ${:.0} of stablecoin liquidity sits in non-Uniswap pools; in-app Uniswap routing only reaches ${:.0}.",
+                    outside_uniswap_stable_tvl_usd, uni_tvl
+                ));
+            }
+        }
 
         // 1. Liquidity depth screen across ALL observed pools
         let depth_rating = match order_to_best_pct {
@@ -444,6 +493,8 @@ pub fn evaluate_routes(
             observed_pool_count: dep.observed_pool_count,
             all_tvl_usd: dep.all_tvl_usd,
             all_volume_24h_usd: dep.all_volume_24h_usd,
+            uniswap_reachable_stable_tvl_usd,
+            outside_uniswap_stable_tvl_usd,
             price_vs_reference_bps: dep.price_vs_reference_bps,
             dividend_mode: dep.dividend_mode.clone(),
             dividend_chip_label: dep.dividend_chip_label.clone(),
@@ -703,5 +754,48 @@ mod tests {
             .warnings
             .iter()
             .any(|w| w.contains("unregistered DeFi wallet")));
+    }
+
+    #[test]
+    fn flags_evm_venue_when_most_stable_liquidity_sits_outside_uniswap() {
+        let mut eth_tsla = sample_deployment(
+            6741,
+            "ethereum",
+            "ondo",
+            "TSLAon",
+            "auto_reinvest_backing",
+            1.0,
+            6_027_000.0,
+            500_000.0,
+        );
+        eth_tsla.ticker = "TSLA".into();
+        let mut community_pool = sample_pool(&eth_tsla, Utc::now());
+        community_pool.id = 101;
+        community_pool.dex_id = "communityV3".into();
+        community_pool.tvl_usd = 6_000_000.0;
+        let mut uni_pool = sample_pool(&eth_tsla, Utc::now());
+        uni_pool.id = 102;
+        uni_pool.dex_id = "uniswap".into();
+        uni_pool.tvl_usd = 27_000.0;
+
+        let res = evaluate_routes(
+            "TSLA",
+            &DecisionQuery {
+                order_size_usd: 10_000.0,
+                prefer_no_kyc: true,
+                dividend_pref: "any".into(),
+                jurisdiction: "non_us".into(),
+            },
+            &[eth_tsla],
+            &[community_pool, uni_pool],
+            &HashMap::new(),
+        );
+        let route = &res.routes[0];
+        assert_eq!(route.uniswap_reachable_stable_tvl_usd, Some(27_000.0));
+        assert_eq!(route.outside_uniswap_stable_tvl_usd, 6_000_000.0);
+        assert!(route
+            .warnings
+            .iter()
+            .any(|w| w.contains("Mostly outside Uniswap")));
     }
 }

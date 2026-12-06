@@ -138,10 +138,9 @@ impl CatalogAdapter for OndoGlobalMarketsAdapter {
             // Ondo's external CSV has several misaligned ISIN cells (e.g., BABA/BA/FIG/F);
             // match underlyings by canonical Stock Ticker rather than trusting the CSV ISIN column.
             let isin: Option<String> = None;
-            let description = {
-                let d = col(row, "Description");
-                if d.is_empty() || d == "-" { None } else { Some(d) }
-            };
+            // Ondo's CSV Description column is an issuer-specific token blurb ("<SYM> is the Ondo Tokenized version..."),
+            // not an issuer-agnostic company description.
+            let description: Option<String> = None;
 
             for (col_name, chain_id, decimals) in chain_cols {
                 let raw_addr = col(row, col_name);

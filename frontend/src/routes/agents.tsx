@@ -90,7 +90,7 @@ const SAMPLE_PROMPTS = [
   'Show the biggest current tokenized stock price discounts or premiums vs NAV across all chains.',
 ]
 
-export function AgentsHubPage() {
+function AgentsHubPage() {
   // Deterministic SSR-safe default avoids React hydration mismatch; updated to window.location.origin after mount.
   const [origin, setOrigin] = useState(SSR_SAFE_DEFAULT_ORIGIN)
   const [activeTab, setActiveTab] = useState<AgentTab>('connectors')
@@ -174,7 +174,7 @@ export function AgentsHubPage() {
           <h1 className="mt-2 text-xl font-bold tracking-tight text-white sm:text-2xl">
             AI Connectors, MCP &amp; Paid x402 API
           </h1>
-          <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-400">
+          <p className="mt-1 max-w-3xl text-xs leading-relaxed text-dim">
             Give Claude, OpenAI Codex, Cursor, and autonomous agents verified non-blended tokenized
             stock intelligence across 10 chains &amp; 7 issuers, non-custodial Uniswap Universal
             Router v2.1.2 swap preparation, and pay-per-request x402 access on Base USDC &amp;
@@ -194,18 +194,18 @@ export function AgentsHubPage() {
               href={doc.href}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-[#101822] px-2.5 py-1 font-mono text-slate-300 transition hover:border-slate-700 hover:text-white"
+              className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 font-mono text-slate-300 transition hover:border-slate-700 hover:text-white"
             >
               <FileCode2 className="h-3 w-3 text-sky-400" />
               {doc.label}
-              <ExternalLink className="h-2.5 w-2.5 text-slate-500" />
+              <ExternalLink className="h-2.5 w-2.5 text-muted" />
             </a>
           ))}
         </div>
       </div>
 
       {/* Tab Strip */}
-      <div className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-800/80 bg-[#101822] p-1 text-xs">
+      <div className="inline-flex flex-wrap gap-1 rounded-xl border border-line bg-surface p-1 text-xs">
         {(
           [
             { id: 'connectors', label: 'AI Connectors (MCP)', icon: Terminal },
@@ -223,7 +223,7 @@ export function AgentsHubPage() {
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
                 active
                   ? 'bg-emerald-500/18 text-emerald-200 ring-1 ring-inset ring-emerald-500/35'
-                  : 'text-slate-400 hover:text-slate-200'
+                  : 'text-dim hover:text-slate-200'
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -236,11 +236,11 @@ export function AgentsHubPage() {
       {/* TAB 1: AI CONNECTORS (MCP) */}
       {activeTab === 'connectors' && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-12">
-          <section className="space-y-4 rounded-2xl border border-slate-800/80 bg-[#101822] p-4 lg:col-span-7">
+          <section className="space-y-4 rounded-2xl border border-line bg-surface p-4 lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-white">Connect in 10 Seconds</h2>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-dim">
                   Streamable HTTP MCP endpoint:{' '}
                   <code className="font-mono text-emerald-300">{origin}/mcp</code>
                 </p>
@@ -259,7 +259,7 @@ export function AgentsHubPage() {
                   className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
                     clientTab === cid
                       ? 'border-sky-500/45 bg-sky-500/15 text-sky-200'
-                      : 'border-slate-800 bg-[#0b1117] text-slate-400 hover:text-white'
+                      : 'border-line bg-canvas text-dim hover:text-white'
                   }`}
                 >
                   {snippets[cid].label}
@@ -267,9 +267,9 @@ export function AgentsHubPage() {
               ))}
             </div>
 
-            <div className="rounded-xl border border-slate-800 bg-[#0b1117] p-3.5">
+            <div className="rounded-xl border border-line bg-canvas p-3.5">
               <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium text-slate-400">
+                <span className="text-[11px] font-medium text-dim">
                   {activeSnippet.subtitle}
                 </span>
                 <button
@@ -291,27 +291,27 @@ export function AgentsHubPage() {
               <pre className="overflow-x-auto font-mono text-xs leading-relaxed text-emerald-200">
                 {activeSnippet.code}
               </pre>
-              <p className="mt-2.5 text-[11px] leading-relaxed text-slate-400">
+              <p className="mt-2.5 text-[11px] leading-relaxed text-dim">
                 {activeSnippet.note}
               </p>
             </div>
 
             <div className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-dim">
                 Try Asking Claude or Codex
               </h3>
               <div className="space-y-1.5">
                 {SAMPLE_PROMPTS.map((prompt, idx) => (
                   <div
                     key={idx}
-                    className="flex items-start justify-between gap-2 rounded-xl border border-slate-800/80 bg-[#0b1117] px-3 py-2 text-xs text-slate-300"
+                    className="flex items-start justify-between gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs text-slate-300"
                   >
                     <span className="leading-relaxed">“{prompt}”</span>
                     <button
                       type="button"
                       onClick={() => copyText(`prompt-${idx}`, prompt)}
                       title="Copy prompt"
-                      className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                      className="shrink-0 rounded-md p-1 text-dim hover:bg-slate-800 hover:text-white"
                     >
                       {copiedId === `prompt-${idx}` ? (
                         <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -325,7 +325,7 @@ export function AgentsHubPage() {
             </div>
           </section>
 
-          <section className="space-y-3 rounded-2xl border border-slate-800/80 bg-[#101822] p-4 lg:col-span-5">
+          <section className="space-y-3 rounded-2xl border border-line bg-surface p-4 lg:col-span-5">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-white">
                 Exposed MCP Tools ({mcpTools.length || 8})
@@ -338,10 +338,10 @@ export function AgentsHubPage() {
               {mcpTools.map((tool) => (
                 <div
                   key={tool.name}
-                  className="rounded-xl border border-slate-800/80 bg-[#0b1117] p-3"
+                  className="rounded-xl border border-line bg-canvas p-3"
                 >
                   <div className="font-mono text-xs font-bold text-sky-300">{tool.name}</div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                  <p className="mt-1 text-[11px] leading-relaxed text-dim">
                     {tool.description}
                   </p>
                 </div>
@@ -353,7 +353,7 @@ export function AgentsHubPage() {
                 </div>
               )}
               {mcpTools.length === 0 && !mcpError && (
-                <div className="rounded-xl border border-dashed border-slate-800 p-4 text-xs text-slate-400">
+                <div className="rounded-xl border border-dashed border-line p-4 text-xs text-dim">
                   {mcpLoading
                     ? 'Loading live tool manifest from /mcp…'
                     : 'No MCP tools returned.'}
@@ -368,7 +368,7 @@ export function AgentsHubPage() {
       {activeTab === 'x402' && (
         <div className="space-y-4">
           {/* Mode & Rails Banner */}
-          <section className="rounded-2xl border border-slate-800/80 bg-[#101822] p-4">
+          <section className="rounded-2xl border border-line bg-surface p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
@@ -385,7 +385,7 @@ export function AgentsHubPage() {
                     Mode: {x402Catalog?.mode ?? 'loading'}
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-slate-400">
+                <p className="mt-1 text-xs text-dim">
                   Pay per call with HTTP <code className="font-mono">402 Payment Required</code>{' '}
                   over Base USDC (EIP-3009) or Hedera via Blocky402. Non-custodial: StockChain
                   never holds user/agent private keys and never charges on 4xx/5xx errors.
@@ -419,7 +419,7 @@ export function AgentsHubPage() {
                   x402Catalog.rails.map((rail) => (
                     <div
                       key={`${rail.rail}-${rail.network}`}
-                      className="rounded-xl border border-slate-800 bg-[#0b1117] p-3 text-xs"
+                      className="rounded-xl border border-line bg-canvas p-3 text-xs"
                     >
                       <div className="flex items-center justify-between">
                         <span className="font-semibold text-white">
@@ -429,7 +429,7 @@ export function AgentsHubPage() {
                         </span>
                         <span className="font-mono text-[11px] text-sky-300">{rail.network}</span>
                       </div>
-                      <div className="mt-1.5 space-y-0.5 font-mono text-[11px] text-slate-400">
+                      <div className="mt-1.5 space-y-0.5 font-mono text-[11px] text-dim">
                         <div>
                           Asset: <span className="text-slate-200">{rail.symbol}</span> (
                           {rail.asset.startsWith('0x') ? shortenAddress(rail.asset) : rail.asset})
@@ -450,7 +450,7 @@ export function AgentsHubPage() {
                     </div>
                   ))
                 ) : (
-                  <div className="rounded-xl border border-dashed border-slate-800 bg-[#0b1117] p-3 text-xs text-slate-400 sm:col-span-2">
+                  <div className="rounded-xl border border-dashed border-line bg-canvas p-3 text-xs text-dim sm:col-span-2">
                     No payment recipients configured yet (`X402_PAY_TO` / `X402_HEDERA_PAY_TO`).
                     Endpoints currently run in open dev mode (`X402_MODE=disabled`).
                   </div>
@@ -465,7 +465,7 @@ export function AgentsHubPage() {
               </div>
             )}
             {inspectResult && (
-              <div className="mt-3 rounded-xl border border-slate-700/80 bg-[#0b1117] p-3">
+              <div className="mt-3 rounded-xl border border-slate-700/80 bg-canvas p-3">
                 <div className="mb-1.5 flex items-center justify-between text-xs">
                   <span className="font-semibold text-white">
                     Live Response — HTTP {inspectResult.status}
@@ -488,8 +488,8 @@ export function AgentsHubPage() {
           </section>
 
           {/* Pricing Table */}
-          <section className="overflow-hidden rounded-2xl border border-slate-800/80 bg-[#101822]">
-            <div className="border-b border-slate-800/80 px-4 py-3">
+          <section className="overflow-hidden rounded-2xl border border-line bg-surface">
+            <div className="border-b border-line px-4 py-3">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
                 x402 Agent Endpoints &amp; Pricing
               </h3>
@@ -497,13 +497,13 @@ export function AgentsHubPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-800/70 text-[10px] uppercase tracking-wider text-slate-500">
+                  <tr className="border-b border-row text-[10px] uppercase tracking-wider text-muted">
                     <th className="px-4 py-2.5">Endpoint</th>
                     <th className="px-3 py-2.5 text-right">Price (USD)</th>
                     <th className="px-4 py-2.5">What Agents Get</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/50">
+                <tbody className="divide-y divide-row">
                   {(x402Catalog?.endpoints ?? []).map((ep) => (
                     <tr key={ep.id} className="hover:bg-slate-800/20">
                       <td className="px-4 py-3 font-mono whitespace-nowrap">
@@ -530,7 +530,7 @@ export function AgentsHubPage() {
           </section>
 
           {/* Code Example */}
-          <section className="rounded-2xl border border-slate-800/80 bg-[#101822] p-4">
+          <section className="rounded-2xl border border-line bg-surface p-4">
             <div className="mb-2 flex items-center justify-between">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
                 Agent Quickstart (`curl` &amp; `@x402/fetch`)
@@ -551,7 +551,7 @@ export function AgentsHubPage() {
                 )}
               </button>
             </div>
-            <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-[#0b1117] p-3 font-mono text-[11px] leading-relaxed text-sky-200">
+            <pre className="overflow-x-auto rounded-xl border border-line bg-canvas p-3 font-mono text-[11px] leading-relaxed text-sky-200">
               {x402CurlSnippet}
             </pre>
           </section>
@@ -561,7 +561,7 @@ export function AgentsHubPage() {
       {/* TAB 3: HEDERA SERVICE-AGENT P&L LEDGER */}
       {activeTab === 'ledger' && (
         <div className="space-y-4">
-          <section className="rounded-2xl border border-slate-800/80 bg-[#101822] p-4 space-y-4">
+          <section className="rounded-2xl border border-line bg-surface p-4 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
@@ -570,7 +570,7 @@ export function AgentsHubPage() {
                     Hedera Service-Agent Revenue &amp; Cost Ledger (Non-Trading)
                   </h2>
                 </div>
-                <p className="mt-1 text-xs text-slate-400">
+                <p className="mt-1 text-xs text-dim">
                   Verifiable books for StockChain&apos;s x402 Service Agent on Hedera (
                   <span className="font-mono text-slate-200">
                     {hederaLedger?.network ?? 'testnet'}
@@ -585,7 +585,7 @@ export function AgentsHubPage() {
                     href={hederaLedger.account.hashscan_url}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-[#0b1117] px-2.5 py-1 font-mono text-sky-300 hover:underline"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-canvas px-2.5 py-1 font-mono text-sky-300 hover:underline"
                   >
                     Account {hederaLedger.account.account_id}
                     <ExternalLink className="h-3 w-3" />
@@ -613,30 +613,30 @@ export function AgentsHubPage() {
 
             {/* P&L KPI Cards */}
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-              <div className="rounded-xl border border-slate-800 bg-[#0b1117] p-3">
-                <div className="text-[10px] uppercase tracking-wider text-slate-500">
+              <div className="rounded-xl border border-line bg-canvas p-3">
+                <div className="text-[10px] uppercase tracking-wider text-muted">
                   Counterparty Revenue
                 </div>
                 <div className="mt-1 font-mono text-lg font-bold text-emerald-300">
                   ${(hederaLedger?.pnl.counterparty_revenue_usd ?? 0).toFixed(4)}
                 </div>
-                <div className="mt-0.5 text-[10px] text-slate-500">
+                <div className="mt-0.5 text-[10px] text-muted">
                   {hederaLedger?.counts.counterparty_calls ?? 0} paid calls
                 </div>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-[#0b1117] p-3">
-                <div className="text-[10px] uppercase tracking-wider text-slate-500">
+              <div className="rounded-xl border border-line bg-canvas p-3">
+                <div className="text-[10px] uppercase tracking-wider text-muted">
                   Operating Costs
                 </div>
                 <div className="mt-1 font-mono text-lg font-bold text-amber-300">
                   ${(hederaLedger?.pnl.operating_costs_usd ?? 0).toFixed(4)}
                 </div>
-                <div className="mt-0.5 text-[10px] text-slate-500">
+                <div className="mt-0.5 text-[10px] text-muted">
                   {hederaLedger?.counts.cost_events ?? 0} outlay events
                 </div>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-[#0b1117] p-3">
-                <div className="text-[10px] uppercase tracking-wider text-slate-500">
+              <div className="rounded-xl border border-line bg-canvas p-3">
+                <div className="text-[10px] uppercase tracking-wider text-muted">
                   Net Profit
                 </div>
                 <div
@@ -648,15 +648,15 @@ export function AgentsHubPage() {
                 >
                   ${(hederaLedger?.pnl.net_profit_usd ?? 0).toFixed(4)}
                 </div>
-                <div className="mt-0.5 text-[10px] text-slate-500">
+                <div className="mt-0.5 text-[10px] text-muted">
                   {hederaLedger?.pnl.margin_pct !== null &&
                   hederaLedger?.pnl.margin_pct !== undefined
                     ? `${hederaLedger.pnl.margin_pct.toFixed(1)}% margin`
                     : 'Awaiting first settled call'}
                 </div>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-[#0b1117] p-3">
-                <div className="text-[10px] uppercase tracking-wider text-slate-500">
+              <div className="rounded-xl border border-line bg-canvas p-3">
+                <div className="text-[10px] uppercase tracking-wider text-muted">
                   Hedera Balance
                 </div>
                 <div className="mt-1 font-mono text-lg font-bold text-sky-300">
@@ -664,7 +664,7 @@ export function AgentsHubPage() {
                     ? `${hederaLedger.account.hbar_balance.toFixed(2)} HBAR`
                     : 'Not Set'}
                 </div>
-                <div className="mt-0.5 text-[10px] text-slate-500">
+                <div className="mt-0.5 text-[10px] text-muted">
                   Pricing {hederaLedger?.pnl.current_price_multiplier ?? 1}x (
                   {hederaLedger?.pnl.adaptive_status ?? 'healthy'})
                 </div>
@@ -673,11 +673,11 @@ export function AgentsHubPage() {
 
             {/* HCS Messages */}
             <div className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-dim">
                 Recent HCS Consensus Entries ({hederaLedger?.hcs_messages.length ?? 0})
               </h3>
               {hederaLedger && hederaLedger.hcs_messages.length > 0 ? (
-                <div className="divide-y divide-slate-800/60 rounded-xl border border-slate-800 bg-[#0b1117]">
+                <div className="divide-y divide-row rounded-xl border border-line bg-canvas">
                   {hederaLedger.hcs_messages.slice(0, 10).map((msg) => {
                     const txUrl = msg.explorer_url || msg.hashscan_tx_url
                     const txLabel = txUrl?.includes('basescan.org') ? 'BaseScan' : 'HashScan'
@@ -687,7 +687,7 @@ export function AgentsHubPage() {
                       className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
                     >
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-[10px] text-slate-500">
+                        <span className="font-mono text-[10px] text-muted">
                           #{msg.sequence_number}
                         </span>
                         <span
@@ -723,7 +723,7 @@ export function AgentsHubPage() {
                   })}
                 </div>
               ) : (
-                <div className="rounded-xl border border-dashed border-slate-800 bg-[#0b1117] p-4 text-xs text-slate-400">
+                <div className="rounded-xl border border-dashed border-line bg-canvas p-4 text-xs text-dim">
                   Configure <code className="font-mono text-slate-200">HEDERA_AGENT_ACCOUNT_ID</code>{' '}
                   and <code className="font-mono text-slate-200">HEDERA_LEDGER_TOPIC_ID</code> (see{' '}
                   <code className="font-mono text-slate-200">agents/hedera-ledger/README.md</code>)

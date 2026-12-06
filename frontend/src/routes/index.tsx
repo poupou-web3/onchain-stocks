@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
-import { useSuspenseQuery } from '@tanstack/react-query'
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
+import { fetchStocks } from '~/lib/api'
 import { chain } from '~/lib/chains'
 import { issuerName } from '~/lib/issuers'
 import { formatNumber, formatUsd, plural } from '~/lib/format'
@@ -10,6 +11,7 @@ import {
   activeChains,
   issuerTotals,
   LIQUID_VENUE_USD,
+  looksLikeTokenAddress,
   marketQuery,
   type MarketIndex,
   type MarketVenue,
@@ -188,19 +190,32 @@ function ExplorerPage() {
   const okI = (i: string) => selI.length === 0 || selI.includes(i)
   const sizeOk = (v: MarketVenue) => !hideSmall || v.tvl >= LIQUID_VENUE_USD
 
-  const needle = (search.q ?? '').toLowerCase()
+  const needle = (search.q ?? '').trim().toLowerCase()
+  const isAddressNeedle = looksLikeTokenAddress(needle)
+  const { data: addressMatches } = useQuery({
+    queryKey: ['explorer-addr-search', needle],
+    queryFn: () => fetchStocks({ q: needle, limit: 20 }),
+    enabled: isAddressNeedle,
+    staleTime: 60_000,
+  })
+  const addressTickers = useMemo(
+    () => (addressMatches ? new Set(addressMatches.items.map((i) => i.ticker)) : null),
+    [addressMatches],
+  )
+
   const base = useMemo(() => {
     const fav = new Set(favorites)
     return data.stocks.filter((s) => {
       if (tab === 'watch' && !fav.has(s.ticker)) return false
       if (!needle) return true
+      if (addressTickers?.has(s.ticker)) return true
       return (
         s.ticker.toLowerCase().includes(needle) ||
         s.name.toLowerCase().includes(needle) ||
-        s.venues.some((v) => v.symbol.toLowerCase().includes(needle) || v.address.toLowerCase() === needle)
+        s.venues.some((v) => v.symbol.toLowerCase().includes(needle))
       )
     })
-  }, [data.stocks, favorites, tab, needle])
+  }, [data.stocks, favorites, tab, needle, addressTickers])
 
   const countWith = (fc: (c: string) => boolean, fi: (i: string) => boolean) =>
     base.filter((s) => s.venues.some((v) => sizeOk(v) && fc(v.chain) && fi(v.issuer))).length

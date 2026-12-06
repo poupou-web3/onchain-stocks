@@ -101,6 +101,9 @@ pub async fn upsert_catalog_tokens(pool: &PgPool, tokens: &[RawCatalogToken]) ->
             _ => anyhow::bail!("Ambiguous security identity for ticker {ticker}"),
         };
 
+        let clean_name = clean_underlying_name(&tok.underlying_name);
+        let clean_desc = sanitize_underlying_description(tok.description.as_deref());
+
         let underlying_row = sqlx::query(
             r#"
             INSERT INTO underlyings (ticker, isin, name, instrument_type, description, logo_url)
@@ -108,6 +111,7 @@ pub async fn upsert_catalog_tokens(pool: &PgPool, tokens: &[RawCatalogToken]) ->
             ON CONFLICT (ticker) DO UPDATE SET
                 isin = COALESCE(underlyings.isin, EXCLUDED.isin),
                 name = CASE
+                    WHEN underlyings.name ~* '\s+xStock$' AND NOT (EXCLUDED.name ~* '\s+xStock$') THEN EXCLUDED.name
                     WHEN LENGTH(EXCLUDED.name) > LENGTH(underlyings.name) THEN EXCLUDED.name
                     ELSE underlyings.name
                 END,
@@ -115,7 +119,7 @@ pub async fn upsert_catalog_tokens(pool: &PgPool, tokens: &[RawCatalogToken]) ->
                     WHEN underlyings.instrument_type = 'Unclassified' THEN EXCLUDED.instrument_type
                     ELSE underlyings.instrument_type
                 END,
-                description = COALESCE(EXCLUDED.description, underlyings.description),
+                description = COALESCE(NULLIF(BTRIM(underlyings.description), ''), EXCLUDED.description),
                 logo_url = CASE
                     WHEN underlyings.logo_url LIKE '/logos/%' THEN underlyings.logo_url
                     ELSE COALESCE(underlyings.logo_url, EXCLUDED.logo_url)
@@ -126,9 +130,9 @@ pub async fn upsert_catalog_tokens(pool: &PgPool, tokens: &[RawCatalogToken]) ->
         )
         .bind(canonical_ticker)
         .bind(&isin)
-        .bind(&tok.underlying_name)
+        .bind(&clean_name)
         .bind(&tok.instrument_type)
-        .bind(&tok.description)
+        .bind(&clean_desc)
         .bind(&tok.logo_url)
         .fetch_one(&mut *tx)
         .await?;
@@ -259,6 +263,36 @@ fn normalize_addr(address: &str) -> String {
     } else {
         trimmed.to_string()
     }
+}
+
+fn clean_underlying_name(raw: &str) -> String {
+    let mut s = raw.trim();
+    if let Some(rest) = s
+        .strip_prefix("[DEPRECATED]")
+        .or_else(|| s.strip_prefix("[deprecated]"))
+    {
+        s = rest.trim();
+    }
+    if s.len() > 7 && s[s.len() - 7..].eq_ignore_ascii_case(" xstock") {
+        s = s[..s.len() - 7].trim();
+    }
+    s.to_string()
+}
+
+fn sanitize_underlying_description(raw: Option<&str>) -> Option<String> {
+    let text = raw.map(str::trim).filter(|s| !s.is_empty())?;
+    let lower = text.to_ascii_lowercase();
+    const ISSUER_BLURB_PATTERNS: [&str; 5] = [
+        "hedera spoke",
+        "ondo tokenized",
+        "xstock",
+        "coinbase tokenized stock",
+        "robinhood tokenized equity",
+    ];
+    if ISSUER_BLURB_PATTERNS.iter().any(|pat| lower.contains(pat)) {
+        return None;
+    }
+    Some(text.to_string())
 }
 
 /// Canonicalizes known corporate-action predecessor/successor ISIN pairs (e.g. redomiciliations)
@@ -440,5 +474,29 @@ mod tests {
         // Distinct securities must still conflict
         assert!(!isins_compatible("US0000000000", "US9999999999"));
         assert!(!isins_compatible("US01609W1027", "US0970231058"));
+    }
+
+    #[test]
+    fn cleans_xstock_names_and_rejects_issuer_specific_descriptions() {
+        assert_eq!(clean_underlying_name("Tesla xStock"), "Tesla");
+        assert_eq!(clean_underlying_name("[DEPRECATED] Apple xStock"), "Apple");
+        assert_eq!(clean_underlying_name("NVIDIA Corporation"), "NVIDIA Corporation");
+
+        assert_eq!(
+            sanitize_underlying_description(Some("TSLA - Robinhood tokenized equity, Hedera spoke")),
+            None
+        );
+        assert_eq!(
+            sanitize_underlying_description(Some("TSLAon is the Ondo Tokenized version of Tesla.")),
+            None
+        );
+        assert_eq!(
+            sanitize_underlying_description(Some("About Tesla, Inc. (Coinbase Tokenized Stock)")),
+            None
+        );
+        assert_eq!(
+            sanitize_underlying_description(Some("Electric vehicle and clean energy company.")),
+            Some("Electric vehicle and clean energy company.".to_string())
+        );
     }
 }

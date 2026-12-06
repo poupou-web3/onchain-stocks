@@ -4,7 +4,7 @@ import type { IssuerRecord, TokenDeploymentView } from '~/lib/types'
 import { accessLabel, issuerName, issuerRank } from '~/lib/issuers'
 import { chain, CHAIN_ORDER } from '~/lib/chains'
 import { formatUsd, shortenAddress } from '~/lib/format'
-import { CHAIN_SLUG_TO_EVM_ID, explorerAddressUrl } from '~/lib/web3'
+import { CHAIN_SLUG_TO_EVM_ID, explorerAddressUrl } from '~/lib/web3Meta'
 import { ArrowUpRightIcon, ChainPill } from '~/components/ui/primitives'
 
 function bps(v: number | null) {
@@ -27,6 +27,7 @@ export function IssuerRules({ issuers, deployments }: { issuers: IssuerRecord[];
           ['Redeem fee', bps(i.redemption_fee_bps)],
           ['Trading hours', i.trading_hours_summary || null],
           ['Legal claim', i.legal_claim_type || null],
+          ['Voting rights', i.voting_rights || null],
           ['Custodian', i.custodian || null],
           ['Restricted in', i.geographic_restrictions || null],
         ]

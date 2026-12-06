@@ -118,7 +118,11 @@ export function VenueCardList({
                       style={{ width: `${maxTvl > 0 ? Math.max(1, (v.tvl / maxTvl) * 100) : 0}%`, background: m.color }}
                     />
                   </span>
-                  <span className="num whitespace-nowrap text-xs text-dim">{formatUsd(v.tvl)} liquidity</span>
+                  <span className="num whitespace-nowrap text-xs text-dim">
+                    {m.swap === 'uniswap' && v.outsideRouteUsd > v.routeDepthUsd && v.outsideRouteUsd >= 10_000
+                      ? `${formatUsd(v.routeDepthUsd)} Uniswap · ${formatUsd(v.tvl)} total`
+                      : `${formatUsd(v.tvl)} liquidity`}
+                  </span>
                 </span>
                 <span className={`num text-xs ${r.est.impact > 0.05 ? 'text-warn' : 'text-muted'}`}>
                   {r.est.out > 0

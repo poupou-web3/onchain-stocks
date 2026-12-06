@@ -51,13 +51,19 @@ fn trade_url(site_url: &str, ticker: &str, deployment_id: Option<i64>, pool_id: 
     url
 }
 
-fn compare_url(site_url: &str, tickers: &[String]) -> String {
-    let joined = tickers
+fn compare_chains_url(site_url: &str, chain_ids: &[String]) -> String {
+    let valid: Vec<String> = chain_ids
         .iter()
-        .map(|t| encode_url_component(t))
-        .collect::<Vec<_>>()
-        .join(",");
-    format!("{site_url}/compare?tickers={joined}")
+        .map(|c| c.trim().to_ascii_lowercase())
+        .filter(|c| !c.is_empty())
+        .take(5)
+        .map(|c| encode_url_component(&c))
+        .collect();
+    if valid.len() >= 2 {
+        format!("{site_url}/compare?chains={}", valid.join(","))
+    } else {
+        format!("{site_url}/compare")
+    }
 }
 
 fn validate_slippage_bps(bps: u32) -> Result<u32, ApiError> {
@@ -496,7 +502,8 @@ pub async fn execute_route_and_quote(
         .map(str::to_ascii_lowercase);
 
     // Choose best Uniswap-executable deployment. When caller explicitly requests `preferred_chain`,
-    // never silently switch to another chain.
+    // never silently switch to another chain. Otherwise prefer venues with actual Uniswap-reachable
+    // stablecoin liquidity over venues whose liquidity sits mostly outside Uniswap (e.g. communityV3/Aerodrome).
     let chosen_route = if let Some(ref pc) = pref_chain {
         let Some(matched) = decision
             .routes
@@ -514,10 +521,26 @@ pub async fn execute_route_and_quote(
         };
         Some(matched)
     } else {
-        decision
+        let mut uniswap_routes: Vec<_> = decision
             .routes
             .iter()
-            .find(|r| chain_slug_to_id(&r.chain_id).is_some())
+            .filter(|r| chain_slug_to_id(&r.chain_id).is_some() && r.recommended_channel != "unavailable")
+            .collect();
+        uniswap_routes.sort_by(|a, b| {
+            let a_uni = a.uniswap_reachable_stable_tvl_usd.unwrap_or(0.0);
+            let b_uni = b.uniswap_reachable_stable_tvl_usd.unwrap_or(0.0);
+            let a_covers = a_uni >= req.order_size_usd * 5.0;
+            let b_covers = b_uni >= req.order_size_usd * 5.0;
+            b_covers
+                .cmp(&a_covers)
+                .then_with(|| (b_uni > 0.0).cmp(&(a_uni > 0.0)))
+                .then_with(|| b_uni.total_cmp(&a_uni))
+                .then_with(|| b.score.cmp(&a.score))
+        });
+        uniswap_routes
+            .into_iter()
+            .next()
+            .or_else(|| decision.routes.iter().find(|r| chain_slug_to_id(&r.chain_id).is_some()))
     };
 
     let Some(selected_route) = chosen_route else {
@@ -651,6 +674,8 @@ pub async fn execute_route_and_quote(
             "score": selected_route.score,
             "recommended_channel": selected_route.recommended_channel,
             "depth_rating": selected_route.depth_rating,
+            "uniswap_reachable_stable_tvl_usd": selected_route.uniswap_reachable_stable_tvl_usd,
+            "outside_uniswap_stable_tvl_usd": selected_route.outside_uniswap_stable_tvl_usd,
             "highlights": selected_route.highlights,
             "warnings": selected_route.warnings,
         },
@@ -1129,6 +1154,12 @@ pub async fn execute_portfolio_plan(
             })
     });
 
+    let top_chain_ids: Vec<String> = chain_rankings
+        .iter()
+        .filter_map(|c| c["chain_id"].as_str().map(str::to_string))
+        .take(5)
+        .collect();
+
     Ok(json!({
         "as_of": Utc::now(),
         "requested_tickers": tickers,
@@ -1137,7 +1168,7 @@ pub async fn execute_portfolio_plan(
         "best_single_chains": chain_rankings,
         "per_stock_plan": per_stock_plans,
         "citations": {
-            "compare_url": compare_url(&state.site_url, &tickers),
+            "compare_url": compare_chains_url(&state.site_url, &top_chain_ids),
             "trade_url": format!("{}/trade", state.site_url),
         }
     }))
@@ -1458,10 +1489,17 @@ mod tests {
         assert_eq!(res[0].0, "NVDA");
         assert!((res[0].1 - 10_000.0).abs() < 1e-6);
 
-        // Citation URLs percent-encode special characters
+        // Citation URLs percent-encode special characters and match /compare?chains=...
         assert_eq!(
-            compare_url("https://stockchain.app", &["NVDA&evil=1".to_string()]),
-            "https://stockchain.app/compare?tickers=NVDA%26evil%3D1"
+            compare_chains_url(
+                "https://stockchain.app",
+                &["robinhood".to_string(), "solana&evil=1".to_string()]
+            ),
+            "https://stockchain.app/compare?chains=robinhood,solana%26evil%3D1"
+        );
+        assert_eq!(
+            compare_chains_url("https://stockchain.app", &["base".to_string()]),
+            "https://stockchain.app/compare"
         );
     }
 }

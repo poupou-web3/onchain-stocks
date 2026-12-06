@@ -3,7 +3,7 @@ import { fetchChains, fetchIssuers, fetchStocks } from '~/lib/api'
 import { chain, sortChainIds } from '~/lib/chains'
 import { issuerName } from '~/lib/issuers'
 import { cleanStockName } from '~/lib/market'
-import { getSiteUrl, seoUsd, SITE_NAME } from '~/lib/seo'
+import { getSiteUrlFromRequest, seoUsd, SITE_NAME } from '~/lib/seo'
 
 /**
  * llms.txt: a plain-language map of the site for language models and answer
@@ -12,8 +12,8 @@ import { getSiteUrl, seoUsd, SITE_NAME } from '~/lib/seo'
 export const Route = createFileRoute('/llms.txt')({
   server: {
     handlers: {
-      GET: async () => {
-        const site = getSiteUrl()
+      GET: async ({ request }) => {
+        const site = getSiteUrlFromRequest(request)
         const lines: string[] = [
           `# ${SITE_NAME}`,
           '',

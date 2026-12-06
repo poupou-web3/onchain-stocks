@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ComponentType } from 'react'
 import type { StockDetailResponse } from '~/lib/types'
 import { chain } from '~/lib/chains'
 import { formatPrice, formatUsd } from '~/lib/format'
@@ -6,7 +6,21 @@ import { issuerName } from '~/lib/issuers'
 import { parseUsdInput, presetLabel, TRADE_PRESETS, type Ranked } from '~/lib/estimate'
 import { externalTradeUrl, type TradeVenue } from '~/lib/venues'
 import { ArrowUpRightIcon, BuySellToggle, ChainPill, ShieldCheckIcon, WarnIcon } from '~/components/ui/primitives'
-import { UniswapSwapWidget, type SwapSelectionOverride } from '~/components/trade/UniswapSwapWidget'
+import type { SwapSelectionOverride, UniswapSwapWidgetProps } from '~/components/trade/UniswapSwapWidget'
+
+let loadedEvmSwap: ComponentType<UniswapSwapWidgetProps> | null = null
+let evmSwapPromise: Promise<ComponentType<UniswapSwapWidgetProps>> | null = null
+
+function loadEvmSwapIsland(): Promise<ComponentType<UniswapSwapWidgetProps>> {
+  if (loadedEvmSwap) return Promise.resolve(loadedEvmSwap)
+  if (!evmSwapPromise) {
+    evmSwapPromise = import('./EvmSwapIsland').then((m) => {
+      loadedEvmSwap = m.default
+      return loadedEvmSwap
+    })
+  }
+  return evmSwapPromise
+}
 
 export interface TradePanelProps {
   ticker: string
@@ -128,8 +142,38 @@ function EvmPanel({
     [selected.id, side, amount, pinned?.poolId, pinned?.quoteAddress],
   )
 
+  const [SwapIsland, setSwapIsland] = useState<ComponentType<UniswapSwapWidgetProps> | null>(() => loadedEvmSwap)
+
+  useEffect(() => {
+    if (SwapIsland) return
+    let cancelled = false
+    void loadEvmSwapIsland().then((Comp) => {
+      if (!cancelled) setSwapIsland(() => Comp)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [SwapIsland])
+
+  if (!SwapIsland) {
+    return (
+      <div className="flex flex-col gap-3 rounded-[14px] border border-line bg-surface p-4 text-[13px] text-dim">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-semibold text-ink">
+            {side === 'buy' ? 'Buy' : 'Sell'} {selected.symbol}
+          </span>
+          <ChainPill id={selected.chain} short={false} />
+        </div>
+        <div className="h-[104px] animate-pulse rounded-[10px] bg-raised" />
+        <div className="h-[84px] animate-pulse rounded-[10px] bg-raised" />
+        <div className="h-[46px] animate-pulse rounded-[10px] bg-chip" />
+        <p className="m-0 text-xs text-muted">Loading live Uniswap quote engine…</p>
+      </div>
+    )
+  }
+
   return (
-    <UniswapSwapWidget
+    <SwapIsland
       ticker={ticker}
       stockName={stockName}
       deployments={detail.deployments}
@@ -262,9 +306,9 @@ function EstimatePanel({
         <dt className="text-muted">Venue price</dt>
         <dd className="num m-0 text-right">
           {formatPrice(selected.price)}
-          {refPrice && selected.price && selected.mult === 1 ? (
+          {refPrice && selected.price ? (
             <span className="ml-1.5 text-muted">
-              {((selected.price / refPrice - 1) * 10_000).toFixed(0)} bps vs ref
+              {(((selected.price / (selected.mult || 1)) / refPrice - 1) * 10_000).toFixed(0)} bps vs ref
             </span>
           ) : null}
         </dd>

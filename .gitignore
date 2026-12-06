@@ -19,6 +19,7 @@ frontend/.vinxi/
 frontend/.nitro/
 frontend/dist/
 frontend/.tanstack/
+frontend/.wrangler/
 *.log
 
 # OS / Editor

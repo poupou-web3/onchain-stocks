@@ -1,4 +1,5 @@
-import { getApiBaseUrl } from './api'
+import { getApiBaseUrl, getServerApiHeaders } from './api'
+import { ensureTurnstileSession, isTurnstileEnabled } from './turnstile'
 
 export interface UniswapChainConfigResponse {
   chain_id: number
@@ -216,13 +217,27 @@ export interface EncodedSwapTxResponse {
   universal_router_version: string
 }
 
-async function apiPost<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const resp = await fetch(`${getApiBaseUrl()}${path}`, {
+async function apiPost<T>(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+  retriedTurnstile = false,
+): Promise<T> {
+  const extraHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+  }
+
+  if (isTurnstileEnabled()) {
+    const sessionToken = await ensureTurnstileSession(retriedTurnstile)
+    if (sessionToken) {
+      extraHeaders['x-turnstile-session'] = sessionToken
+    }
+  }
+
+  const resp = await fetch(`${getApiBaseUrl(path)}${path}`, {
     method: 'POST',
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-    },
+    credentials: 'same-origin',
+    headers: getServerApiHeaders(extraHeaders),
     body: JSON.stringify(body),
     signal: signal ?? AbortSignal.timeout(15_000),
   })
@@ -234,6 +249,13 @@ async function apiPost<T>(path: string, body: unknown, signal?: AbortSignal): Pr
     parsed = null
   }
   if (!resp.ok) {
+    const errCode =
+      parsed && typeof parsed === 'object' && 'code' in parsed && typeof (parsed as { code: unknown }).code === 'string'
+        ? (parsed as { code: string }).code
+        : null
+    if (resp.status === 403 && errCode === 'turnstile_required' && !retriedTurnstile && isTurnstileEnabled()) {
+      return apiPost<T>(path, body, signal, true)
+    }
     const errMsg =
       (parsed && typeof parsed === 'object' && 'error' in parsed && typeof (parsed as { error: unknown }).error === 'string'
         ? (parsed as { error: string }).error
@@ -244,8 +266,9 @@ async function apiPost<T>(path: string, body: unknown, signal?: AbortSignal): Pr
 }
 
 export async function fetchUniswapConfig(): Promise<UniswapConfigResponse> {
-  const resp = await fetch(`${getApiBaseUrl()}/api/v1/uniswap/config`, {
-    headers: { Accept: 'application/json' },
+  const path = '/api/v1/uniswap/config'
+  const resp = await fetch(`${getApiBaseUrl(path)}${path}`, {
+    headers: getServerApiHeaders(),
     signal: AbortSignal.timeout(10_000),
   })
   if (!resp.ok) throw new Error(`Failed to fetch Uniswap config (${resp.status})`)

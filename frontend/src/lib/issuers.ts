@@ -23,7 +23,7 @@ export function issuerName(id: string, fallback?: string): string {
  */
 const LOGOS: Record<string, string> = {
   robinhood: '/issuers/robinhood.png',
-  xstocks: '/issuers/xstocks.svg',
+  xstocks: '/issuers/xstocks.png',
   ondo: '/issuers/ondo.svg',
   backpack: '/issuers/backpack.svg',
   coinbase: '/issuers/coinbase.png',

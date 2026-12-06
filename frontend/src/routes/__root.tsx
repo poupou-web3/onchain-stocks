@@ -50,10 +50,23 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       { rel: 'apple-touch-icon', href: '/icons/apple-touch-icon.png', sizes: '180x180' },
       { rel: 'alternate', type: 'text/plain', href: '/llms.txt', title: 'llms.txt' },
     ],
-    scripts: siteJsonLd().map((schema) => ({
-      type: 'application/ld+json',
-      children: JSON.stringify(schema),
-    })),
+    scripts: [
+      ...siteJsonLd().map((schema) => ({
+        type: 'application/ld+json',
+        children: JSON.stringify(schema),
+      })),
+      ...((import.meta.env.VITE_CF_WEB_ANALYTICS_TOKEN as string | undefined)?.trim()
+        ? [
+            {
+              defer: true,
+              src: 'https://static.cloudflareinsights.com/beacon.min.js',
+              'data-cf-beacon': JSON.stringify({
+                token: (import.meta.env.VITE_CF_WEB_ANALYTICS_TOKEN as string).trim(),
+              }),
+            },
+          ]
+        : []),
+    ],
   }),
   component: RootDocument,
   notFoundComponent: NotFound,

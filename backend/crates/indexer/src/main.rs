@@ -2,7 +2,10 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use indexer::SyncOrchestrator;
 use rpc::{ErpcClient, RpcConfig, SolanaRpcClient};
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use std::str::FromStr;
+use std::time::Duration;
+use tracing::info;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
@@ -14,6 +17,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Run pending SQLx database migrations and exit
+    Migrate,
     /// Run full catalog + on-chain Multicall3 + all-pairs DEX + snapshot sync once
     SyncOnce,
     /// Sync only issuer catalogs (Coinbase, Robinhood, Dinari on-chain factory)
@@ -25,6 +30,14 @@ enum Command {
         /// Optional chain slug filter (e.g. solana, base, robinhood, ethereum, bsc, xlayer, ink, hyperevm, ton, hedera)
         #[arg(long)]
         chain: Option<String>,
+    },
+    /// Record historical market and chain snapshots from current DB state
+    SyncSnapshots,
+    /// Run periodic catalog + on-chain refresh and prune old snapshots to stay within DB storage limits
+    SyncMaintenance {
+        /// Number of days of historical snapshots to keep
+        #[arg(long, default_value_t = 45, value_parser = clap::value_parser!(i32).range(1..=36500))]
+        keep_days: i32,
     },
     /// Sync only on-chain DEX pool swap fees via eRPC + Multicall3
     SyncFees,
@@ -40,34 +53,79 @@ enum Command {
     },
 }
 
+fn init_tracing() {
+    let env_filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info,indexer=info,rpc=info"));
+    let json_logs = std::env::var("LOG_FORMAT")
+        .map(|v| v.eq_ignore_ascii_case("json"))
+        .unwrap_or(false);
+    if json_logs {
+        tracing_subscriber::fmt()
+            .with_env_filter(env_filter)
+            .json()
+            .flatten_event(true)
+            .with_current_span(false)
+            .init();
+    } else {
+        tracing_subscriber::fmt()
+            .with_env_filter(env_filter)
+            .init();
+    }
+}
+
+fn pg_connect_options(db_url: &str) -> Result<PgConnectOptions> {
+    let mut opts = PgConnectOptions::from_str(db_url)?;
+    let stmt_cache_cap = std::env::var("DB_STATEMENT_CACHE_CAPACITY")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .or_else(|| db_url.contains("pooler.supabase.com:6543").then_some(0));
+    if let Some(cap) = stmt_cache_cap {
+        opts = opts.statement_cache_capacity(cap);
+    }
+    Ok(opts)
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let _ = dotenvy::dotenv();
     let _ = dotenvy::from_filename("../.env");
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("info,indexer=debug,rpc=info")),
-        )
-        .init();
+    init_tracing();
 
     let cli = Cli::parse();
     let db_url = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "postgres://stocks:stocks_dev_password@localhost:5439/tokenized_stocks".to_string());
+    let max_connections: u32 = std::env::var("DB_MAX_CONNECTIONS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(6);
 
     let pool = PgPoolOptions::new()
-        .max_connections(8)
-        .connect(&db_url)
+        .max_connections(max_connections)
+        .min_connections(0)
+        .idle_timeout(Duration::from_secs(30))
+        .connect_with(pg_connect_options(&db_url)?)
         .await?;
 
-    sqlx::migrate!("../../migrations").run(&pool).await?;
+    if matches!(cli.command, Command::Migrate) {
+        sqlx::migrate!("../../migrations").run(&pool).await?;
+        info!("Database migrations applied");
+        return Ok(());
+    }
+
+    let skip_migrations = std::env::var("SKIP_MIGRATIONS")
+        .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+        .unwrap_or(false);
+    if !skip_migrations {
+        sqlx::migrate!("../../migrations").run(&pool).await?;
+    }
 
     let rpc = ErpcClient::new(RpcConfig::from_env())?;
     let solana = SolanaRpcClient::from_env()?;
     let orch = SyncOrchestrator::new(pool.clone(), rpc, solana)?;
 
     match cli.command {
+        Command::Migrate => unreachable!(),
         Command::SyncOnce => orch.sync_all().await?,
         Command::SyncCatalogs => {
             orch.sync_catalogs().await?;
@@ -77,6 +135,21 @@ async fn main() -> Result<()> {
         }
         Command::SyncDex { chain } => {
             orch.sync_dex_for_chain(chain.as_deref()).await?;
+        }
+        Command::SyncSnapshots => {
+            orch.sync_snapshots().await?;
+        }
+        Command::SyncMaintenance { keep_days } => {
+            orch.sync_catalogs().await?;
+            orch.sync_onchain().await?;
+            let (market, chain) =
+                indexer::persistence::prune_snapshots(&pool, keep_days, true).await?;
+            info!(
+                keep_days,
+                deleted_market_snapshots = market,
+                deleted_chain_snapshots = chain,
+                "Maintenance sync and snapshot retention completed"
+            );
         }
         Command::SyncFees => {
             orch.sync_pool_fees().await?;

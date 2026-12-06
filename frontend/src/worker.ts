@@ -1,0 +1,212 @@
+import handler from '@tanstack/react-start/server-entry'
+
+export interface WorkerEnv {
+  API_INTERNAL_URL?: string
+  TRADE_API_URL?: string
+  AGENT_API_URL?: string
+  ORIGIN_SHARED_SECRET?: string
+  SITE_URL?: string
+  VITE_SITE_URL?: string
+}
+
+const MAX_PROXY_BODY_BYTES = 256 * 1024
+
+const PROXY_REQ_HEADERS = [
+  'accept',
+  'content-type',
+  'cookie',
+  'origin',
+  'referer',
+  'access-control-request-method',
+  'access-control-request-headers',
+  'payment-signature',
+  'x-payment',
+  'x-api-key',
+  'x-turnstile-session',
+  'x-turnstile-token',
+  'mcp-session-id',
+  'mcp-protocol-version',
+  'cf-connecting-ip',
+  'cf-ipcountry',
+  'x-forwarded-for',
+  'user-agent',
+]
+
+const PROXY_RES_HEADERS = [
+  'content-type',
+  'cache-control',
+  'access-control-allow-origin',
+  'access-control-allow-methods',
+  'access-control-allow-headers',
+  'access-control-expose-headers',
+  'access-control-max-age',
+  'vary',
+  'retry-after',
+  'payment-required',
+  'payment-response',
+  'x-payment-response',
+  'x-x402-bypass',
+  'mcp-session-id',
+  'mcp-protocol-version',
+]
+
+function isBackendPath(pathname: string): boolean {
+  return (
+    pathname.startsWith('/api/v1/') ||
+    pathname === '/mcp' ||
+    pathname === '/openapi.json' ||
+    pathname === '/.well-known/x402.json' ||
+    pathname === '/.well-known/agent-card.json' ||
+    pathname === '/readyz' ||
+    pathname === '/livez'
+  )
+}
+
+function selectUpstreamBase(pathname: string, env: WorkerEnv): string | null {
+  const apiBase = env.API_INTERNAL_URL?.trim().replace(/\/$/, '') || ''
+  const tradeBase = env.TRADE_API_URL?.trim().replace(/\/$/, '') || apiBase
+  const agentBase = env.AGENT_API_URL?.trim().replace(/\/$/, '') || apiBase
+
+  if (pathname.startsWith('/api/v1/uniswap/') || pathname.startsWith('/api/v1/turnstile/')) {
+    return tradeBase || null
+  }
+  if (
+    pathname === '/mcp' ||
+    pathname.startsWith('/api/v1/agent/') ||
+    pathname.startsWith('/api/v1/hedera/')
+  ) {
+    return agentBase || null
+  }
+  return apiBase || null
+}
+
+function syncProcessEnv(env: WorkerEnv): void {
+  const keys: Array<keyof WorkerEnv> = [
+    'API_INTERNAL_URL',
+    'TRADE_API_URL',
+    'AGENT_API_URL',
+    'ORIGIN_SHARED_SECRET',
+    'SITE_URL',
+    'VITE_SITE_URL',
+  ]
+  for (const key of keys) {
+    const val = env[key]
+    if (typeof val === 'string' && val.length > 0) {
+      process.env[key] = val
+    }
+  }
+}
+
+async function proxyToBackend(request: Request, env: WorkerEnv): Promise<Response> {
+  const { pathname, search } = new URL(request.url)
+
+  if (pathname.startsWith('/api/v1/admin/')) {
+    return new Response(null, { status: 404 })
+  }
+
+  const isAllowedPost =
+    request.method === 'POST' &&
+    (pathname.startsWith('/api/v1/uniswap/') ||
+      pathname.startsWith('/api/v1/turnstile/') ||
+      pathname.startsWith('/api/v1/agent/') ||
+      pathname === '/mcp')
+  const isAllowedDelete = request.method === 'DELETE' && pathname === '/mcp'
+  const isAllowedOptions = request.method === 'OPTIONS'
+
+  if (
+    request.method !== 'GET' &&
+    request.method !== 'HEAD' &&
+    !isAllowedPost &&
+    !isAllowedDelete &&
+    !isAllowedOptions
+  ) {
+    return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD, POST, OPTIONS' } })
+  }
+
+  const upstreamBase = selectUpstreamBase(pathname, env)
+  if (!upstreamBase) {
+    return Response.json({ error: 'Upstream API not configured' }, { status: 503 })
+  }
+
+  const headers = new Headers({ Accept: 'application/json' })
+  for (const key of PROXY_REQ_HEADERS) {
+    const val = request.headers.get(key)
+    if (val) headers.set(key, val)
+  }
+
+  const cfIp = request.headers.get('cf-connecting-ip')
+  if (cfIp) {
+    headers.set('x-forwarded-for', cfIp)
+  }
+  if (env.ORIGIN_SHARED_SECRET) {
+    headers.set('x-origin-secret', env.ORIGIN_SHARED_SECRET)
+  }
+  if (request.headers.has('origin') || request.headers.has('referer')) {
+    headers.set('x-stockchain-caller', 'web_browser')
+  } else {
+    headers.set('x-stockchain-caller', 'direct_api')
+  }
+
+  try {
+    let body: ArrayBuffer | undefined
+    if (isAllowedPost) {
+      const contentLen = Number(request.headers.get('content-length') || 0)
+      if (contentLen > MAX_PROXY_BODY_BYTES) {
+        return Response.json({ error: 'Request body too large' }, { status: 413 })
+      }
+      body = await request.arrayBuffer()
+      if (body.byteLength > MAX_PROXY_BODY_BYTES) {
+        return Response.json({ error: 'Request body too large' }, { status: 413 })
+      }
+    }
+    const upstream = await fetch(`${upstreamBase}${pathname}${search}`, {
+      method: request.method,
+      headers,
+      body,
+      redirect: 'error',
+      signal: AbortSignal.timeout(25_000),
+    })
+
+    const outHeaders = new Headers()
+    for (const key of PROXY_RES_HEADERS) {
+      const val = upstream.headers.get(key)
+      if (val) outHeaders.set(key, val)
+    }
+
+    const setCookies =
+      typeof upstream.headers.getSetCookie === 'function'
+        ? upstream.headers.getSetCookie()
+        : []
+    for (const cookie of setCookies) {
+      outHeaders.append('set-cookie', cookie)
+    }
+    if (setCookies.length === 0) {
+      const singleCookie = upstream.headers.get('set-cookie')
+      if (singleCookie) outHeaders.append('set-cookie', singleCookie)
+    }
+
+    if (!outHeaders.has('content-type') && upstream.status !== 204) {
+      outHeaders.set('content-type', 'application/json')
+    }
+
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: outHeaders,
+    })
+  } catch {
+    return Response.json({ error: 'API unavailable' }, { status: 502 })
+  }
+}
+
+export default {
+  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+    syncProcessEnv(env)
+    const { pathname } = new URL(request.url)
+
+    if (isBackendPath(pathname)) {
+      return proxyToBackend(request, env)
+    }
+
+    return handler.fetch(request)
+  },
+}

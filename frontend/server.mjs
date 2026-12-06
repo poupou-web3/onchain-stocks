@@ -22,12 +22,15 @@ const trustUpstreamProxy = process.env.TRUST_PROXY === 'true' || process.env.TRU
 const PROXY_REQ_HEADERS = [
   'accept',
   'content-type',
+  'cookie',
   'origin',
   'access-control-request-method',
   'access-control-request-headers',
   'payment-signature',
   'x-payment',
   'x-api-key',
+  'x-turnstile-session',
+  'x-turnstile-token',
   'mcp-session-id',
   'mcp-protocol-version',
 ]
@@ -43,6 +46,7 @@ const PROXY_RES_HEADERS = [
   'retry-after',
   'payment-required',
   'payment-response',
+  'set-cookie',
   'x-payment-response',
   'x-x402-bypass',
   'mcp-session-id',
@@ -106,6 +110,7 @@ await serve({
         const isAllowedPost =
           request.method === 'POST' &&
           (pathname.startsWith('/api/v1/uniswap/') ||
+            pathname.startsWith('/api/v1/turnstile/') ||
             pathname.startsWith('/api/v1/agent/') ||
             pathname === '/mcp')
         const isAllowedDelete = request.method === 'DELETE' && pathname === '/mcp'

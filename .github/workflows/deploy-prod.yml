@@ -1,0 +1,226 @@
+name: Deploy Production
+
+on:
+  push:
+    branches: [prod]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  GCP_PROJECT_ID: stocks-0nchain
+  GCP_REGION: europe-west1
+  AR_REPO: stockchain
+  SITE_URL: https://stocks.0nchain.dev
+  TREASURY_ADDRESS: '0x03E38E21030051322Ec148aE45814ce87F96563b'
+  PUBSUB_TOPIC: projects/stocks-0nchain/topics/stockchain-api-events
+  RUNTIME_SA: stockchain-runtime@stocks-0nchain.iam.gserviceaccount.com
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@10.13.1
+      - run: rustup toolchain install stable --profile minimal
+      - name: Rust unit tests
+        working-directory: backend
+        run: cargo +stable test --workspace --locked
+      - name: Frontend typecheck and unit tests
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm test
+
+  deploy-backend:
+    needs: verify
+    runs-on: ubuntu-latest
+    outputs:
+      api_url: ${{ steps.urls.outputs.api_url }}
+      trade_url: ${{ steps.urls.outputs.trade_url }}
+      agent_url: ${{ steps.urls.outputs.agent_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and push backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/backend:${{ github.sha }}
+            ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/backend:prod
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Run database migrations job
+        env:
+          IMAGE: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/backend:${{ github.sha }}
+        run: |
+          gcloud run jobs deploy db-migrate \
+            --image="${IMAGE}" \
+            --region="${GCP_REGION}" \
+            --service-account="${RUNTIME_SA}" \
+            --cpu=1 --memory=512Mi \
+            --max-retries=1 \
+            --task-timeout=300s \
+            --command=/usr/local/bin/indexer \
+            --args=migrate \
+            --set-env-vars="LOG_FORMAT=json,RUST_LOG=info,DB_MAX_CONNECTIONS=2,ERPC_BASE_URL=none" \
+            --set-secrets="DATABASE_URL=supabase-database-url-session:latest"
+          gcloud run jobs execute db-migrate --region="${GCP_REGION}" --wait
+
+      - name: Deploy 3 specialized Cloud Run services
+        env:
+          IMAGE: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/backend:${{ github.sha }}
+          LOG_LEVEL: ${{ vars.RUST_LOG_LEVEL || 'info' }}
+        run: |
+          gcloud run deploy stockchain-api \
+            --image="${IMAGE}" \
+            --region="${GCP_REGION}" \
+            --service-account="${RUNTIME_SA}" \
+            --allow-unauthenticated \
+            --cpu=1 --memory=256Mi --cpu-boost \
+            --concurrency=80 --min-instances=0 --max-instances=2 --timeout=30s \
+            --set-env-vars="SERVICE_MODE=api,SITE_URL=${SITE_URL},TRUST_PROXY=true,ENABLE_BACKGROUND_SYNC=false,SKIP_MIGRATIONS=true,DB_MAX_CONNECTIONS=3,ERPC_BASE_URL=none,LOG_FORMAT=json,RUST_LOG=${LOG_LEVEL},PUBSUB_TOPIC=${PUBSUB_TOPIC},SWAP_FEE_BPS=1,SWAP_FEE_RECIPIENT=${TREASURY_ADDRESS},X402_MODE=enforced,X402_PAY_TO=${TREASURY_ADDRESS}" \
+            --set-secrets="DATABASE_URL=supabase-database-url-session:latest,ORIGIN_SHARED_SECRET=origin-shared-secret:latest"
+
+          gcloud run deploy stockchain-trade \
+            --image="${IMAGE}" \
+            --region="${GCP_REGION}" \
+            --service-account="${RUNTIME_SA}" \
+            --allow-unauthenticated \
+            --cpu=1 --memory=256Mi --cpu-boost \
+            --concurrency=40 --min-instances=0 --max-instances=2 --timeout=30s \
+            --set-env-vars="SERVICE_MODE=trade,SITE_URL=${SITE_URL},TRUST_PROXY=true,ENABLE_BACKGROUND_SYNC=false,SKIP_MIGRATIONS=true,DB_MAX_CONNECTIONS=2,ERPC_BASE_URL=none,LOG_FORMAT=json,RUST_LOG=${LOG_LEVEL},PUBSUB_TOPIC=${PUBSUB_TOPIC},SWAP_FEE_BPS=1,SWAP_FEE_RECIPIENT=${TREASURY_ADDRESS}" \
+            --set-secrets="DATABASE_URL=supabase-database-url-session:latest,ORIGIN_SHARED_SECRET=origin-shared-secret:latest,TURNSTILE_SECRET_KEY=turnstile-secret-key:latest"
+
+          gcloud run deploy stockchain-agent \
+            --image="${IMAGE}" \
+            --region="${GCP_REGION}" \
+            --service-account="${RUNTIME_SA}" \
+            --allow-unauthenticated \
+            --cpu=1 --memory=256Mi --cpu-boost \
+            --concurrency=40 --min-instances=0 --max-instances=1 --timeout=30s \
+            --set-env-vars="SERVICE_MODE=agent,SITE_URL=${SITE_URL},TRUST_PROXY=true,ENABLE_BACKGROUND_SYNC=false,SKIP_MIGRATIONS=true,DB_MAX_CONNECTIONS=2,ERPC_BASE_URL=none,LOG_FORMAT=json,RUST_LOG=${LOG_LEVEL},PUBSUB_TOPIC=${PUBSUB_TOPIC},SWAP_FEE_BPS=1,SWAP_FEE_RECIPIENT=${TREASURY_ADDRESS},X402_MODE=enforced,X402_PAY_TO=${TREASURY_ADDRESS}" \
+            --set-secrets="DATABASE_URL=supabase-database-url-session:latest,ORIGIN_SHARED_SECRET=origin-shared-secret:latest"
+
+      - name: Update scheduled indexer Cloud Run Jobs
+        env:
+          IMAGE: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/backend:${{ github.sha }}
+          LOG_LEVEL: ${{ vars.RUST_LOG_LEVEL || 'info' }}
+        run: |
+          gcloud run jobs deploy indexer-dex \
+            --image="${IMAGE}" \
+            --region="${GCP_REGION}" \
+            --service-account="${RUNTIME_SA}" \
+            --cpu=1 --memory=512Mi --max-retries=1 --task-timeout=600s \
+            --command=/usr/local/bin/indexer \
+            --args=sync-dex \
+            --set-env-vars="LOG_FORMAT=json,RUST_LOG=${LOG_LEVEL},SKIP_MIGRATIONS=true,DB_MAX_CONNECTIONS=2,ERPC_BASE_URL=none" \
+            --set-secrets="DATABASE_URL=supabase-database-url-session:latest"
+
+          gcloud run jobs deploy indexer-snapshots \
+            --image="${IMAGE}" \
+            --region="${GCP_REGION}" \
+            --service-account="${RUNTIME_SA}" \
+            --cpu=1 --memory=512Mi --max-retries=1 --task-timeout=300s \
+            --command=/usr/local/bin/indexer \
+            --args=sync-snapshots \
+            --set-env-vars="LOG_FORMAT=json,RUST_LOG=${LOG_LEVEL},SKIP_MIGRATIONS=true,DB_MAX_CONNECTIONS=2,ERPC_BASE_URL=none" \
+            --set-secrets="DATABASE_URL=supabase-database-url-session:latest"
+
+          gcloud run jobs deploy indexer-maintenance \
+            --image="${IMAGE}" \
+            --region="${GCP_REGION}" \
+            --service-account="${RUNTIME_SA}" \
+            --cpu=1 --memory=512Mi --max-retries=1 --task-timeout=900s \
+            --command=/usr/local/bin/indexer \
+            --args=sync-maintenance,--keep-days,45 \
+            --set-env-vars="LOG_FORMAT=json,RUST_LOG=${LOG_LEVEL},SKIP_MIGRATIONS=true,DB_MAX_CONNECTIONS=2,ERPC_BASE_URL=none" \
+            --set-secrets="DATABASE_URL=supabase-database-url-session:latest"
+
+          chmod +x infra/gcp/setup-schedulers.sh
+          ./infra/gcp/setup-schedulers.sh
+
+      - id: urls
+        name: Export Cloud Run service URLs
+        run: |
+          echo "api_url=$(gcloud run services describe stockchain-api --region="${GCP_REGION}" --format='value(status.url)')" >> "${GITHUB_OUTPUT}"
+          echo "trade_url=$(gcloud run services describe stockchain-trade --region="${GCP_REGION}" --format='value(status.url)')" >> "${GITHUB_OUTPUT}"
+          echo "agent_url=$(gcloud run services describe stockchain-agent --region="${GCP_REGION}" --format='value(status.url)')" >> "${GITHUB_OUTPUT}"
+
+  deploy-frontend:
+    needs: deploy-backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@10.13.1
+      - name: Build and deploy Cloudflare Worker
+        working-directory: frontend
+        env:
+          BUILD_TARGET: cloudflare
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          VITE_SITE_URL: ${{ env.SITE_URL }}
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
+          VITE_CF_WEB_ANALYTICS_TOKEN: ${{ vars.CF_WEB_ANALYTICS_TOKEN }}
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:cf
+          pnpm exec wrangler deploy \
+            --var "SITE_URL:${SITE_URL}" \
+            --var "VITE_SITE_URL:${SITE_URL}" \
+            --var "API_INTERNAL_URL:${{ needs.deploy-backend.outputs.api_url }}" \
+            --var "TRADE_API_URL:${{ needs.deploy-backend.outputs.trade_url }}" \
+            --var "AGENT_API_URL:${{ needs.deploy-backend.outputs.agent_url }}"
+          printf '%s' "${{ secrets.ORIGIN_SHARED_SECRET }}" | pnpm exec wrangler secret put ORIGIN_SHARED_SECRET
+
+  smoke-test:
+    needs: deploy-frontend
+    runs-on: ubuntu-latest
+    steps:
+      - name: Smoke test stocks.0nchain.dev
+        run: |
+          curl --silent --show-error --fail --retry 5 --retry-delay 5 "https://stocks.0nchain.dev/readyz"
+          curl --silent --show-error --fail "https://stocks.0nchain.dev/api/v1/stocks?limit=1" >/dev/null
+          curl --silent --show-error --fail "https://stocks.0nchain.dev/api/v1/uniswap/config" >/dev/null
+          curl --silent --show-error --fail "https://stocks.0nchain.dev/.well-known/x402.json" >/dev/null
+          curl --silent --show-error --fail "https://stocks.0nchain.dev/" >/dev/null
+          curl --silent --show-error --fail "https://stocks.0nchain.dev/trade" >/dev/null
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST https://stocks.0nchain.dev/api/v1/admin/sync)" = "404"
+          echo "All production smoke checks passed!"

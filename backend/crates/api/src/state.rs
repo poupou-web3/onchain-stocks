@@ -1,4 +1,6 @@
+use crate::analytics::AnalyticsPublisher;
 use crate::hedera_ledger::HederaLedgerClient;
+use crate::turnstile::TurnstileService;
 use crate::x402::{RateLimiter, X402Service};
 use indexer::SyncOrchestrator;
 use rpc::{ErpcClient, SolanaRpcClient, SwapFeeConfig, UniswapTradingApiClient};
@@ -20,6 +22,9 @@ pub struct AppState {
     pub rpc_health: Arc<Mutex<Option<(Instant, serde_json::Value)>>>,
     pub site_url: String,
     pub trust_proxy: bool,
+    pub origin_shared_secret: Option<String>,
+    pub turnstile: TurnstileService,
+    pub analytics: AnalyticsPublisher,
     pub x402: X402Service,
     pub hedera_ledger: HederaLedgerClient,
     pub rate_limiter: RateLimiter,

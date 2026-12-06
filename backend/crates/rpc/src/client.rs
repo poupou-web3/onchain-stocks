@@ -3,62 +3,176 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::warn;
 
 #[derive(Clone)]
 pub struct RpcConfig {
-    pub erpc_base_url: String,
-    pub fallback_urls: HashMap<u64, String>,
+    pub erpc_base_url: Option<String>,
+    pub fallback_urls: HashMap<u64, Vec<String>>,
+}
+
+fn push_unique_url(out: &mut Vec<String>, raw: &str) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if !out.iter().any(|existing| existing == trimmed) {
+        out.push(trimmed.to_string());
+    }
+}
+
+fn collect_chain_urls(
+    custom_env: &str,
+    list_env: &str,
+    fallback_env: &str,
+    defaults: &[&str],
+) -> Vec<String> {
+    let mut urls = Vec::new();
+    if let Ok(custom) = std::env::var(custom_env) {
+        push_unique_url(&mut urls, &custom);
+    }
+    if let Ok(list) = std::env::var(list_env) {
+        for item in list.split(',') {
+            push_unique_url(&mut urls, item);
+        }
+    }
+    if let Ok(fallback) = std::env::var(fallback_env) {
+        push_unique_url(&mut urls, &fallback);
+    }
+    for url in defaults {
+        push_unique_url(&mut urls, url);
+    }
+    urls
 }
 
 impl RpcConfig {
     pub fn from_env() -> Self {
-        let erpc_base_url = std::env::var("ERPC_BASE_URL")
-            .unwrap_or_else(|_| "http://localhost:4000/main/evm".to_string())
-            .trim_end_matches('/')
-            .to_string();
+        let erpc_base_url = match std::env::var("ERPC_BASE_URL") {
+            Ok(val) => {
+                let trimmed = val.trim().trim_end_matches('/');
+                if trimmed.is_empty()
+                    || trimmed.eq_ignore_ascii_case("none")
+                    || trimmed.eq_ignore_ascii_case("disabled")
+                {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                }
+            }
+            Err(_) => Some("http://localhost:4000/main/evm".to_string()),
+        };
 
         let mut fallback_urls = HashMap::new();
         fallback_urls.insert(
             8453,
-            std::env::var("BASE_FALLBACK_RPC_URL")
-                .unwrap_or_else(|_| "https://base.drpc.org".to_string()),
+            collect_chain_urls(
+                "BASE_CUSTOM_RPC_URL",
+                "BASE_RPC_URLS",
+                "BASE_FALLBACK_RPC_URL",
+                &[
+                    "https://base.drpc.org",
+                    "https://base-rpc.publicnode.com",
+                    "https://mainnet.base.org",
+                    "https://1rpc.io/base",
+                    "https://base.llamarpc.com",
+                    "https://base.meowrpc.com",
+                ],
+            ),
         );
         fallback_urls.insert(
             4663,
-            std::env::var("ROBINHOOD_FALLBACK_RPC_URL")
-                .unwrap_or_else(|_| "https://robinhood.drpc.org".to_string()),
+            collect_chain_urls(
+                "ROBINHOOD_CUSTOM_RPC_URL",
+                "ROBINHOOD_RPC_URLS",
+                "ROBINHOOD_FALLBACK_RPC_URL",
+                &[
+                    "https://robinhood.drpc.org",
+                    "https://rpc.mainnet.chain.robinhood.com",
+                ],
+            ),
         );
         fallback_urls.insert(
             1,
-            std::env::var("ETH_FALLBACK_RPC_URL")
-                .unwrap_or_else(|_| "https://eth.drpc.org".to_string()),
+            collect_chain_urls(
+                "ETH_CUSTOM_RPC_URL",
+                "ETH_RPC_URLS",
+                "ETH_FALLBACK_RPC_URL",
+                &[
+                    "https://eth.drpc.org",
+                    "https://ethereum-rpc.publicnode.com",
+                    "https://eth.llamarpc.com",
+                    "https://1rpc.io/eth",
+                    "https://eth.meowrpc.com",
+                ],
+            ),
         );
         fallback_urls.insert(
             56,
-            std::env::var("BSC_FALLBACK_RPC_URL")
-                .unwrap_or_else(|_| "https://bsc.drpc.org".to_string()),
+            collect_chain_urls(
+                "BSC_CUSTOM_RPC_URL",
+                "BSC_RPC_URLS",
+                "BSC_FALLBACK_RPC_URL",
+                &[
+                    "https://bsc.drpc.org",
+                    "https://bsc-rpc.publicnode.com",
+                    "https://bsc-dataseed.bnbchain.org",
+                    "https://bsc-dataseed1.defibit.io",
+                    "https://1rpc.io/bnb",
+                ],
+            ),
         );
         fallback_urls.insert(
             196,
-            std::env::var("XLAYER_FALLBACK_RPC_URL")
-                .unwrap_or_else(|_| "https://rpc.xlayer.tech".to_string()),
+            collect_chain_urls(
+                "XLAYER_CUSTOM_RPC_URL",
+                "XLAYER_RPC_URLS",
+                "XLAYER_FALLBACK_RPC_URL",
+                &[
+                    "https://rpc.xlayer.tech",
+                    "https://xlayer.drpc.org",
+                    "https://xlayerrpc.okx.com",
+                ],
+            ),
         );
         fallback_urls.insert(
             57073,
-            std::env::var("INK_FALLBACK_RPC_URL")
-                .unwrap_or_else(|_| "https://rpc-gel.inkonchain.com".to_string()),
+            collect_chain_urls(
+                "INK_CUSTOM_RPC_URL",
+                "INK_RPC_URLS",
+                "INK_FALLBACK_RPC_URL",
+                &[
+                    "https://rpc-gel.inkonchain.com",
+                    "https://rpc-qnd.inkonchain.com",
+                    "https://ink.drpc.org",
+                ],
+            ),
         );
         fallback_urls.insert(
             999,
-            std::env::var("HYPEREVM_FALLBACK_RPC_URL")
-                .unwrap_or_else(|_| "https://rpc.hyperliquid.xyz/evm".to_string()),
+            collect_chain_urls(
+                "HYPEREVM_CUSTOM_RPC_URL",
+                "HYPEREVM_RPC_URLS",
+                "HYPEREVM_FALLBACK_RPC_URL",
+                &[
+                    "https://rpc.hyperliquid.xyz/evm",
+                    "https://hyperliquid.drpc.org",
+                ],
+            ),
         );
         fallback_urls.insert(
             295,
-            std::env::var("HEDERA_FALLBACK_RPC_URL")
-                .unwrap_or_else(|_| "https://mainnet.hashio.io/api".to_string()),
+            collect_chain_urls(
+                "HEDERA_CUSTOM_RPC_URL",
+                "HEDERA_RPC_URLS",
+                "HEDERA_FALLBACK_RPC_URL",
+                &[
+                    "https://mainnet.hashio.io/api",
+                    "https://295.rpc.thirdweb.com",
+                ],
+            ),
         );
 
         Self {
@@ -81,6 +195,7 @@ pub struct ChainHealth {
 pub struct ErpcClient {
     http: Client,
     config: RpcConfig,
+    rr: Arc<AtomicUsize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,14 +208,36 @@ struct RpcResponse {
 impl ErpcClient {
     pub fn new(config: RpcConfig) -> Result<Self> {
         let http = Client::builder()
-            .timeout(Duration::from_secs(25))
+            .timeout(Duration::from_secs(20))
             .pool_max_idle_per_host(8)
             .build()?;
-        Ok(Self { http, config })
+        Ok(Self {
+            http,
+            config,
+            rr: Arc::new(AtomicUsize::new(0)),
+        })
     }
 
-    fn erpc_url(&self, chain_id: u64) -> String {
-        format!("{}/{}", self.config.erpc_base_url, chain_id)
+    fn erpc_url(&self, chain_id: u64) -> Option<String> {
+        self.config
+            .erpc_base_url
+            .as_ref()
+            .map(|base| format!("{base}/{chain_id}"))
+    }
+
+    fn rotated_fallback_urls(&self, chain_id: u64) -> Vec<&str> {
+        let Some(urls) = self.config.fallback_urls.get(&chain_id) else {
+            return Vec::new();
+        };
+        if urls.is_empty() {
+            return Vec::new();
+        }
+        let start = self.rr.fetch_add(1, Ordering::Relaxed) % urls.len();
+        urls[start..]
+            .iter()
+            .chain(urls[..start].iter())
+            .map(String::as_str)
+            .collect()
     }
 
     async fn post_json(&self, url: &str, payload: &Value) -> Result<Value> {
@@ -133,23 +270,50 @@ impl ErpcClient {
             "params": params
         });
 
-        let primary_url = self.erpc_url(chain_id);
-        match self.post_json(&primary_url, &payload).await.and_then(Self::extract_single_result) {
-            Ok(result) => Ok(result),
-            Err(primary_err) => {
-                if let Some(fallback_url) = self.config.fallback_urls.get(&chain_id) {
+        let mut last_err: Option<anyhow::Error> = None;
+
+        if let Some(primary_url) = self.erpc_url(chain_id) {
+            match self
+                .post_json(&primary_url, &payload)
+                .await
+                .and_then(Self::extract_single_result)
+            {
+                Ok(result) => return Ok(result),
+                Err(primary_err) => {
                     warn!(
                         chain_id,
                         %primary_err,
-                        "eRPC request failed, falling back to direct RPC"
+                        "eRPC request failed, falling back to direct RPC pool"
                     );
-                    let val = self.post_json(fallback_url, &payload).await?;
-                    Self::extract_single_result(val)
-                } else {
-                    Err(primary_err)
+                    last_err = Some(primary_err);
                 }
             }
         }
+
+        let urls = self.rotated_fallback_urls(chain_id);
+        for (idx, url) in urls.iter().enumerate() {
+            match self
+                .post_json(url, &payload)
+                .await
+                .and_then(Self::extract_single_result)
+            {
+                Ok(result) => return Ok(result),
+                Err(err) => {
+                    if idx + 1 < urls.len() {
+                        warn!(
+                            chain_id,
+                            attempt = idx + 1,
+                            total = urls.len(),
+                            %err,
+                            "Direct RPC failed, failing over to next endpoint"
+                        );
+                    }
+                    last_err = Some(err);
+                }
+            }
+        }
+
+        Err(last_err.unwrap_or_else(|| anyhow!("No RPC endpoints configured for chain {chain_id}")))
     }
 
     fn extract_single_result(val: Value) -> Result<Value> {
@@ -187,21 +351,53 @@ impl ErpcClient {
                 .collect(),
         );
 
-        let primary_url = self.erpc_url(chain_id);
-        let raw = match self.post_json(&primary_url, &payload).await {
-            Ok(val) if val.is_array() => val,
-            Ok(_) | Err(_) => {
-                if let Some(fallback_url) = self.config.fallback_urls.get(&chain_id) {
-                    warn!(
-                        chain_id,
-                        "eRPC batch failed, falling back to direct RPC"
-                    );
-                    self.post_json(fallback_url, &payload).await?
-                } else {
-                    return Err(anyhow!("eRPC batch failed for chain {chain_id}"));
+        let mut raw_result: Option<Value> = None;
+        let mut last_err: Option<anyhow::Error> = None;
+
+        if let Some(primary_url) = self.erpc_url(chain_id) {
+            match self.post_json(&primary_url, &payload).await {
+                Ok(val) if val.is_array() => raw_result = Some(val),
+                Ok(_) => {
+                    warn!(chain_id, "eRPC batch returned non-array, falling back to direct RPC pool");
+                    last_err = Some(anyhow!("eRPC batch returned non-array for chain {chain_id}"));
+                }
+                Err(err) => {
+                    warn!(chain_id, %err, "eRPC batch failed, falling back to direct RPC pool");
+                    last_err = Some(err);
                 }
             }
-        };
+        }
+
+        if raw_result.is_none() {
+            let urls = self.rotated_fallback_urls(chain_id);
+            for (idx, url) in urls.iter().enumerate() {
+                match self.post_json(url, &payload).await {
+                    Ok(val) if val.is_array() => {
+                        raw_result = Some(val);
+                        break;
+                    }
+                    Ok(_) => {
+                        last_err = Some(anyhow!("Expected JSON-RPC batch array"));
+                    }
+                    Err(err) => {
+                        if idx + 1 < urls.len() {
+                            warn!(
+                                chain_id,
+                                attempt = idx + 1,
+                                total = urls.len(),
+                                %err,
+                                "Direct RPC batch failed, failing over to next endpoint"
+                            );
+                        }
+                        last_err = Some(err);
+                    }
+                }
+            }
+        }
+
+        let raw = raw_result.ok_or_else(|| {
+            last_err.unwrap_or_else(|| anyhow!("RPC batch failed for chain {chain_id}"))
+        })?;
 
         let responses: Vec<RpcResponse> =
             serde_json::from_value(raw).map_err(|_| anyhow!("Expected JSON-RPC batch array"))?;
@@ -239,27 +435,45 @@ impl ErpcClient {
             "method": "eth_chainId",
             "params": []
         });
-        let primary = self.probe_chain(&self.erpc_url(chain_id), &payload, chain_id).await;
-        if primary.is_ok() {
-            return ChainHealth {
-                chain_id,
-                healthy: true,
-                latency_ms: start.elapsed().as_millis(),
-                via_erpc: true,
-                error: None,
-            };
-        }
-        let fallback_ok = if let Some(url) = self.config.fallback_urls.get(&chain_id) {
-            self.probe_chain(url, &payload, chain_id).await.is_ok()
+        let had_erpc = if let Some(erpc_url) = self.erpc_url(chain_id) {
+            if self.probe_chain(&erpc_url, &payload, chain_id).await.is_ok() {
+                return ChainHealth {
+                    chain_id,
+                    healthy: true,
+                    latency_ms: start.elapsed().as_millis(),
+                    via_erpc: true,
+                    error: None,
+                };
+            }
+            true
         } else {
             false
         };
+
+        let mut fallback_ok = false;
+        if let Some(urls) = self.config.fallback_urls.get(&chain_id) {
+            for url in urls {
+                if self.probe_chain(url, &payload, chain_id).await.is_ok() {
+                    fallback_ok = true;
+                    break;
+                }
+            }
+        }
+
         ChainHealth {
             chain_id,
             healthy: fallback_ok,
             latency_ms: start.elapsed().as_millis(),
             via_erpc: false,
-            error: Some(if fallback_ok { "Using direct fallback" } else { "RPC unavailable or wrong chain" }.into()),
+            error: if fallback_ok {
+                if had_erpc {
+                    Some("Using direct fallback".into())
+                } else {
+                    None
+                }
+            } else {
+                Some("RPC unavailable or wrong chain".into())
+            },
         }
     }
 
@@ -299,5 +513,33 @@ mod tests {
             rpc_error(&json!({"code": -32000, "message": "private provider data"})).to_string(),
             "JSON-RPC error code -32000"
         );
+    }
+
+    #[test]
+    fn deduplicates_and_rotates_rpc_endpoints() {
+        let mut urls = Vec::new();
+        push_unique_url(&mut urls, "https://a.example");
+        push_unique_url(&mut urls, " https://b.example ");
+        push_unique_url(&mut urls, "https://a.example");
+        push_unique_url(&mut urls, "  ");
+        assert_eq!(urls, vec!["https://a.example", "https://b.example"]);
+
+        let mut fallback_urls = HashMap::new();
+        fallback_urls.insert(8453, urls);
+        let client = ErpcClient::new(RpcConfig {
+            erpc_base_url: None,
+            fallback_urls,
+        })
+        .unwrap();
+
+        assert_eq!(
+            client.rotated_fallback_urls(8453),
+            vec!["https://a.example", "https://b.example"]
+        );
+        assert_eq!(
+            client.rotated_fallback_urls(8453),
+            vec!["https://b.example", "https://a.example"]
+        );
+        assert!(client.erpc_url(8453).is_none());
     }
 }

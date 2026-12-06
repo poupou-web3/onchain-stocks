@@ -1,0 +1,461 @@
+use crate::state::AppState;
+use alloy_primitives::keccak256;
+use axum::body::Body;
+use axum::extract::{MatchedPath, Request, State};
+use axum::http::HeaderMap;
+use axum::middleware::Next;
+use axum::response::Response;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use chrono::{Datelike, Timelike, Utc};
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
+use tracing::{debug, warn};
+
+const METADATA_TOKEN_URL: &str =
+    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
+const MAX_BUFFERED_EVENTS: usize = 2_000;
+const DEFAULT_BATCH_SIZE: usize = 25;
+const DEFAULT_FLUSH_INTERVAL_SECS: u64 = 10;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApiAnalyticsEvent {
+    pub ts: String,
+    pub dt: String,
+    pub hour: u32,
+    pub service: String,
+    pub method: String,
+    pub route: String,
+    pub status: u16,
+    pub latency_ms: u64,
+    pub caller_kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chain: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    pub client_hash: String,
+}
+
+#[derive(Clone)]
+struct CachedToken {
+    access_token: String,
+    expires_at: Instant,
+}
+
+#[derive(Deserialize)]
+struct MetadataTokenResponse {
+    access_token: String,
+    expires_in: u64,
+}
+
+struct EventBuffer {
+    events: Vec<ApiAnalyticsEvent>,
+    last_flush: Instant,
+}
+
+#[derive(Clone)]
+pub struct AnalyticsPublisher {
+    http: Client,
+    topic: Option<String>,
+    service_name: String,
+    hash_salt: String,
+    batch_size: usize,
+    flush_interval: Duration,
+    buffer: Arc<Mutex<EventBuffer>>,
+    token_cache: Arc<Mutex<Option<CachedToken>>>,
+}
+
+impl AnalyticsPublisher {
+    pub fn from_env(service_name: &str) -> Self {
+        let topic = std::env::var("PUBSUB_TOPIC")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        let batch_size = std::env::var("PUBSUB_BATCH_SIZE")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .map(|v| v.clamp(1, 500))
+            .unwrap_or(DEFAULT_BATCH_SIZE);
+
+        let flush_secs = std::env::var("PUBSUB_FLUSH_INTERVAL_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|v| v.clamp(1, 300))
+            .unwrap_or(DEFAULT_FLUSH_INTERVAL_SECS);
+
+        let hash_salt = std::env::var("ANALYTICS_HASH_SALT")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                std::env::var("ORIGIN_SHARED_SECRET")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .unwrap_or_else(|| "stockchain-analytics-v1".to_string());
+
+        let http = Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap_or_else(|_| Client::new());
+
+        Self {
+            http,
+            topic,
+            service_name: service_name.to_string(),
+            hash_salt,
+            batch_size,
+            flush_interval: Duration::from_secs(flush_secs),
+            buffer: Arc::new(Mutex::new(EventBuffer {
+                events: Vec::with_capacity(batch_size),
+                last_flush: Instant::now(),
+            })),
+            token_cache: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.topic.is_some()
+    }
+
+    pub fn service_name(&self) -> &str {
+        &self.service_name
+    }
+
+    pub async fn record(&self, event: ApiAnalyticsEvent) {
+        if self.topic.is_none() {
+            return;
+        }
+        let batch_to_send = {
+            let mut guard = self.buffer.lock().await;
+            if guard.events.len() >= MAX_BUFFERED_EVENTS {
+                let drop_count = guard.events.len() - MAX_BUFFERED_EVENTS + 1;
+                guard.events.drain(0..drop_count);
+            }
+            guard.events.push(event);
+            if guard.events.len() >= self.batch_size
+                || guard.last_flush.elapsed() >= self.flush_interval
+            {
+                guard.last_flush = Instant::now();
+                Some(std::mem::take(&mut guard.events))
+            } else {
+                None
+            }
+        };
+
+        if let Some(batch) = batch_to_send {
+            let publisher = self.clone();
+            tokio::spawn(async move {
+                publisher.publish_batch(batch).await;
+            });
+        }
+    }
+
+    /// Synchronously drains and publishes all remaining buffered events (called on shutdown).
+    pub async fn flush(&self) {
+        if self.topic.is_none() {
+            return;
+        }
+        let batch = {
+            let mut guard = self.buffer.lock().await;
+            if guard.events.is_empty() {
+                return;
+            }
+            guard.last_flush = Instant::now();
+            std::mem::take(&mut guard.events)
+        };
+        self.publish_batch(batch).await;
+    }
+
+    async fn access_token(&self) -> Option<String> {
+        if let Ok(static_tok) = std::env::var("PUBSUB_ACCESS_TOKEN") {
+            let trimmed = static_tok.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+
+        {
+            let guard = self.token_cache.lock().await;
+            if let Some(cached) = guard.as_ref() {
+                if Instant::now() < cached.expires_at {
+                    return Some(cached.access_token.clone());
+                }
+            }
+        }
+
+        let resp = match self
+            .http
+            .get(METADATA_TOKEN_URL)
+            .header("Metadata-Flavor", "Google")
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => r,
+            Ok(r) => {
+                warn!(status = %r.status(), "GCP metadata server rejected token request");
+                return None;
+            }
+            Err(err) => {
+                warn!(%err, "Failed to reach GCP metadata server for Pub/Sub token");
+                return None;
+            }
+        };
+
+        let parsed: MetadataTokenResponse = match resp.json().await {
+            Ok(v) => v,
+            Err(err) => {
+                warn!(%err, "Failed to parse GCP metadata token response");
+                return None;
+            }
+        };
+
+        let ttl = parsed.expires_in.saturating_sub(60).max(30);
+        let token = parsed.access_token;
+        let mut guard = self.token_cache.lock().await;
+        *guard = Some(CachedToken {
+            access_token: token.clone(),
+            expires_at: Instant::now() + Duration::from_secs(ttl),
+        });
+        Some(token)
+    }
+
+    async fn publish_batch(&self, batch: Vec<ApiAnalyticsEvent>) {
+        let Some(topic) = self.topic.as_deref() else {
+            return;
+        };
+        if batch.is_empty() {
+            return;
+        }
+        let Some(token) = self.access_token().await else {
+            return;
+        };
+
+        let mut messages = Vec::with_capacity(batch.len());
+        for event in &batch {
+            let Ok(encoded_json) = serde_json::to_vec(event) else {
+                continue;
+            };
+            messages.push(json!({
+                "data": BASE64_STANDARD.encode(encoded_json),
+                "attributes": {
+                    "service": event.service,
+                    "dt": event.dt,
+                    "caller_kind": event.caller_kind,
+                }
+            }));
+        }
+        if messages.is_empty() {
+            return;
+        }
+
+        let url = format!("https://pubsub.googleapis.com/v1/{topic}:publish");
+        match self
+            .http
+            .post(&url)
+            .bearer_auth(&token)
+            .json(&json!({ "messages": messages }))
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => {
+                debug!(count = messages.len(), "Published API analytics batch to Pub/Sub");
+            }
+            Ok(resp) => {
+                warn!(
+                    status = %resp.status(),
+                    count = messages.len(),
+                    "Pub/Sub publish returned non-200 status"
+                );
+            }
+            Err(err) => {
+                warn!(%err, count = messages.len(), "Pub/Sub publish failed");
+            }
+        }
+    }
+
+    fn hash_client(&self, day: &str, ip: &str, ua: &str) -> String {
+        let ua_prefix = &ua[..ua.len().min(64)];
+        let digest = keccak256(format!("{}|{day}|{ip}|{ua_prefix}", self.hash_salt).as_bytes());
+        hex::encode(&digest.as_slice()[..8])
+    }
+}
+
+pub async fn analytics_middleware(
+    State(state): State<AppState>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
+    if !state.analytics.is_enabled() {
+        return next.run(req).await;
+    }
+
+    let path = req.uri().path().to_string();
+    if path == "/livez" || path == "/readyz" {
+        return next.run(req).await;
+    }
+
+    let method = req.method().as_str().to_string();
+    let route = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|mp| mp.as_str().to_string())
+        .unwrap_or_else(|| path.clone());
+    let query = req.uri().query().unwrap_or("").to_string();
+    let headers = req.headers().clone();
+
+    let started = Instant::now();
+    let response = next.run(req).await;
+    let latency_ms = started.elapsed().as_millis() as u64;
+    let status = response.status().as_u16();
+
+    let now = Utc::now();
+    let dt = format!("{:04}-{:02}-{:02}", now.year(), now.month(), now.day());
+    let caller_kind = classify_caller(&route, &headers);
+    let (ticker, chain) = extract_entity_tags(&path, &query);
+    let country = headers
+        .get("cf-ipcountry")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_uppercase())
+        .filter(|s| s.len() == 2 && s != "XX");
+    let ip = headers
+        .get("cf-connecting-ip")
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| {
+            headers
+                .get("x-forwarded-for")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.split(',').next())
+        })
+        .unwrap_or("unknown")
+        .trim();
+    let ua = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let client_hash = state.analytics.hash_client(&dt, ip, ua);
+
+    let event = ApiAnalyticsEvent {
+        ts: now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        dt,
+        hour: now.hour(),
+        service: state.analytics.service_name().to_string(),
+        method,
+        route,
+        status,
+        latency_ms,
+        caller_kind: caller_kind.to_string(),
+        ticker,
+        chain,
+        country,
+        client_hash,
+    };
+
+    state.analytics.record(event).await;
+    response
+}
+
+fn classify_caller(route: &str, headers: &HeaderMap) -> &'static str {
+    if route == "/mcp" || headers.contains_key("mcp-session-id") {
+        return "mcp";
+    }
+    if route.starts_with("/api/v1/agent/")
+        || headers.contains_key("payment-signature")
+        || headers.contains_key("x-payment")
+    {
+        return "x402_agent";
+    }
+    if let Some(kind) = headers
+        .get("x-stockchain-caller")
+        .and_then(|v| v.to_str().ok())
+    {
+        return match kind {
+            "web_ssr" => "web_ssr",
+            "web_browser" => "web_browser",
+            _ => "direct_api",
+        };
+    }
+    if headers.contains_key("origin") || headers.contains_key("referer") {
+        return "web_browser";
+    }
+    "direct_api"
+}
+
+fn extract_entity_tags(path: &str, query: &str) -> (Option<String>, Option<String>) {
+    let mut ticker: Option<String> = None;
+    let mut chain: Option<String> = None;
+
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if segments.len() >= 4 && segments[0] == "api" && segments[1] == "v1" {
+        match segments[2] {
+            "stocks" => {
+                let candidate = segments[3].trim().to_uppercase();
+                if !candidate.is_empty() && candidate.len() <= 24 {
+                    ticker = Some(candidate);
+                }
+            }
+            "chains" => {
+                let candidate = segments[3].trim().to_lowercase();
+                if !candidate.is_empty() && candidate.len() <= 24 {
+                    chain = Some(candidate);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for pair in query.split('&') {
+        let Some((k, v)) = pair.split_once('=') else {
+            continue;
+        };
+        let v = v.trim();
+        if v.is_empty() || v.len() > 32 {
+            continue;
+        }
+        match k {
+            "ticker" if ticker.is_none() => ticker = Some(v.to_uppercase()),
+            "chain" if chain.is_none() => chain = Some(v.to_lowercase()),
+            _ => {}
+        }
+    }
+
+    (ticker, chain)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn extracts_ticker_and_chain_from_path_and_query() {
+        assert_eq!(
+            extract_entity_tags("/api/v1/stocks/nvda/history", ""),
+            (Some("NVDA".into()), None)
+        );
+        assert_eq!(
+            extract_entity_tags("/api/v1/chains/base", ""),
+            (None, Some("base".into()))
+        );
+        assert_eq!(
+            extract_entity_tags("/api/v1/stocks", "chain=solana&ticker=tsla"),
+            (Some("TSLA".into()), Some("solana".into()))
+        );
+    }
+
+    #[test]
+    fn classifies_callers_accurately() {
+        let mut h = HeaderMap::new();
+        assert_eq!(classify_caller("/mcp", &h), "mcp");
+        assert_eq!(classify_caller("/api/v1/agent/screener", &h), "x402_agent");
+        assert_eq!(classify_caller("/api/v1/stocks", &h), "direct_api");
+        h.insert("x-stockchain-caller", HeaderValue::from_static("web_ssr"));
+        assert_eq!(classify_caller("/api/v1/stocks", &h), "web_ssr");
+    }
+}

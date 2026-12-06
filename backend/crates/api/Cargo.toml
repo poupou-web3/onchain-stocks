@@ -15,6 +15,7 @@ base64.workspace = true
 chrono.workspace = true
 domain = { path = "../domain" }
 dotenvy.workspace = true
+hex.workspace = true
 indexer = { path = "../indexer" }
 reqwest.workspace = true
 rpc = { path = "../rpc" }

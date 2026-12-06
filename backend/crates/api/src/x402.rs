@@ -1873,6 +1873,9 @@ mod tests {
             rpc_health: Arc::new(Mutex::new(None)),
             site_url: "https://stockchain.app".to_string(),
             trust_proxy: false,
+            origin_shared_secret: None,
+            turnstile: crate::turnstile::TurnstileService::from_env("https://stockchain.app"),
+            analytics: crate::analytics::AnalyticsPublisher::from_env("test"),
             x402,
             hedera_ledger: crate::hedera_ledger::HederaLedgerClient::new(
                 crate::hedera_ledger::HederaLedgerConfig {

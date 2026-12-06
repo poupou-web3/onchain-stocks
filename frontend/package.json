@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite dev --port 3000",
     "build": "vite build",
+    "build:cf": "BUILD_TARGET=cloudflare vite build",
+    "deploy:cf": "BUILD_TARGET=cloudflare vite build && wrangler deploy",
     "preview": "vite preview --port 3000",
     "start": "node server.mjs",
     "typecheck": "tsc --noEmit",
@@ -23,6 +25,7 @@
     "wagmi": "^2.19.5"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.72.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
@@ -32,6 +35,7 @@
     "tailwindcss": "^4.3.5",
     "typescript": "^5.8.3",
     "vite": "^8.4.0",
-    "vitest": "^3.2.4"
+    "vitest": "^3.2.4",
+    "wrangler": "^4.171.0"
   }
 }

@@ -2,14 +2,16 @@ use crate::client::ChainHealth;
 use anyhow::{Result, anyhow, ensure};
 use reqwest::Client;
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tracing::warn;
 
 #[derive(Clone)]
 pub struct SolanaRpcClient {
     http: Client,
-    primary_url: String,
-    fallback_url: String,
+    urls: Vec<String>,
+    rr: Arc<AtomicUsize>,
 }
 
 #[derive(Debug, Clone)]
@@ -23,16 +25,37 @@ pub struct SolanaMintState {
     pub effective_at: Option<i64>,
 }
 
+fn push_unique(out: &mut Vec<String>, raw: &str) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if !out.iter().any(|existing| existing == trimmed) {
+        out.push(trimmed.to_string());
+    }
+}
+
 impl SolanaRpcClient {
     pub fn from_env() -> Result<Self> {
-        let primary_url = std::env::var("SOLANA_RPC_URL")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "https://solana-rpc.publicnode.com".to_string());
-        let fallback_url = std::env::var("SOLANA_FALLBACK_RPC_URL")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "https://api.mainnet-beta.solana.com".to_string());
+        let mut urls = Vec::new();
+        if let Ok(primary) = std::env::var("SOLANA_RPC_URL") {
+            push_unique(&mut urls, &primary);
+        }
+        if let Ok(list) = std::env::var("SOLANA_RPC_URLS") {
+            for item in list.split(',') {
+                push_unique(&mut urls, item);
+            }
+        }
+        if let Ok(fallback) = std::env::var("SOLANA_FALLBACK_RPC_URL") {
+            push_unique(&mut urls, &fallback);
+        }
+        for default_url in [
+            "https://solana-rpc.publicnode.com",
+            "https://solana.drpc.org",
+            "https://api.mainnet-beta.solana.com",
+        ] {
+            push_unique(&mut urls, default_url);
+        }
 
         let http = Client::builder()
             .timeout(Duration::from_secs(20))
@@ -41,9 +64,21 @@ impl SolanaRpcClient {
 
         Ok(Self {
             http,
-            primary_url,
-            fallback_url,
+            urls,
+            rr: Arc::new(AtomicUsize::new(0)),
         })
+    }
+
+    fn rotated_urls(&self) -> Vec<&str> {
+        if self.urls.is_empty() {
+            return Vec::new();
+        }
+        let start = self.rr.fetch_add(1, Ordering::Relaxed) % self.urls.len();
+        self.urls[start..]
+            .iter()
+            .chain(self.urls[..start].iter())
+            .map(String::as_str)
+            .collect()
     }
 
     async fn post_rpc(&self, url: &str, payload: &Value) -> Result<Value> {
@@ -84,13 +119,25 @@ impl SolanaRpcClient {
             "method": method,
             "params": params
         });
-        match self.post_rpc(&self.primary_url, &payload).await {
-            Ok(v) => Ok(v),
-            Err(primary_err) => {
-                warn!(%primary_err, "Primary Solana RPC failed, using fallback");
-                self.post_rpc(&self.fallback_url, &payload).await
+        let urls = self.rotated_urls();
+        let mut last_err: Option<anyhow::Error> = None;
+        for (idx, url) in urls.iter().enumerate() {
+            match self.post_rpc(url, &payload).await {
+                Ok(v) => return Ok(v),
+                Err(err) => {
+                    if idx + 1 < urls.len() {
+                        warn!(
+                            attempt = idx + 1,
+                            total = urls.len(),
+                            %err,
+                            "Solana RPC failed, failing over to next endpoint"
+                        );
+                    }
+                    last_err = Some(err);
+                }
             }
         }
+        Err(last_err.unwrap_or_else(|| anyhow!("No Solana RPC endpoints configured")))
     }
 
     pub async fn check_health(&self) -> ChainHealth {

@@ -2188,11 +2188,14 @@ mod tests {
         use std::collections::HashMap;
 
         let mut fallback_urls = HashMap::new();
-        fallback_urls.insert(8453, "https://mainnet.base.org".to_string());
-        fallback_urls.insert(4663, "https://rpc.mainnet.chain.robinhood.com".to_string());
-        fallback_urls.insert(1, "https://ethereum-rpc.publicnode.com".to_string());
+        fallback_urls.insert(8453, vec!["https://mainnet.base.org".to_string()]);
+        fallback_urls.insert(
+            4663,
+            vec!["https://rpc.mainnet.chain.robinhood.com".to_string()],
+        );
+        fallback_urls.insert(1, vec!["https://ethereum-rpc.publicnode.com".to_string()]);
         let rpc = ErpcClient::new(RpcConfig {
-            erpc_base_url: "http://127.0.0.1:1".to_string(),
+            erpc_base_url: None,
             fallback_urls,
         })
         .unwrap();

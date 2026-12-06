@@ -10,18 +10,40 @@ import type {
   StocksListResponse,
 } from './types'
 
-export function getApiBaseUrl(): string {
+export function getApiBaseUrl(path = ''): string {
   if (typeof window === 'undefined') {
-    return (
+    const apiBase =
       process.env.API_INTERNAL_URL ||
       process.env.VITE_API_URL ||
       'http://127.0.0.1:8080'
-    ).replace(/\/$/, '')
+    if (path.startsWith('/api/v1/uniswap/') || path.startsWith('/api/v1/turnstile/')) {
+      return (process.env.TRADE_API_URL || apiBase).replace(/\/$/, '')
+    }
+    if (
+      path === '/mcp' ||
+      path.startsWith('/api/v1/agent/') ||
+      path.startsWith('/api/v1/hedera/')
+    ) {
+      return (process.env.AGENT_API_URL || apiBase).replace(/\/$/, '')
+    }
+    return apiBase.replace(/\/$/, '')
   }
   return (
     (import.meta.env.VITE_API_URL as string | undefined) ||
     window.location.origin
   ).replace(/\/$/, '')
+}
+
+export function getServerApiHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const headers: Record<string, string> = { Accept: 'application/json', ...extra }
+  if (typeof window === 'undefined') {
+    const secret = process.env.ORIGIN_SHARED_SECRET?.trim()
+    if (secret) {
+      headers['x-origin-secret'] = secret
+    }
+    headers['x-stockchain-caller'] = 'web_ssr'
+  }
+  return headers
 }
 
 export class ApiHttpError extends Error {
@@ -31,7 +53,7 @@ export class ApiHttpError extends Error {
 }
 
 async function apiGet<T>(path: string, params?: Record<string, string | number | boolean | undefined>): Promise<T> {
-  const url = new URL(`${getApiBaseUrl()}${path}`)
+  const url = new URL(`${getApiBaseUrl(path)}${path}`)
   if (params) {
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== '' && value !== false) {
@@ -40,7 +62,7 @@ async function apiGet<T>(path: string, params?: Record<string, string | number |
     }
   }
   const resp = await fetch(url.toString(), {
-    headers: { Accept: 'application/json' },
+    headers: getServerApiHeaders(),
     signal: AbortSignal.timeout(10_000),
   })
   if (!resp.ok) {

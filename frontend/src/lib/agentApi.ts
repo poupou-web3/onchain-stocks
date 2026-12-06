@@ -1,4 +1,4 @@
-import { getApiBaseUrl } from './api'
+import { getApiBaseUrl, getServerApiHeaders } from './api'
 
 export interface X402PaymentRequirement {
   scheme: string
@@ -146,8 +146,9 @@ export function decodeBase64Json<T = unknown>(b64: string): T | null {
 }
 
 export async function fetchX402Catalog(): Promise<X402CatalogResponse> {
-  const resp = await fetch(`${getApiBaseUrl()}/.well-known/x402.json`, {
-    headers: { Accept: 'application/json' },
+  const path = '/.well-known/x402.json'
+  const resp = await fetch(`${getApiBaseUrl(path)}${path}`, {
+    headers: getServerApiHeaders(),
     signal: AbortSignal.timeout(10_000),
   })
   if (!resp.ok) throw new Error(`Failed loading x402 catalog (${resp.status})`)
@@ -155,8 +156,9 @@ export async function fetchX402Catalog(): Promise<X402CatalogResponse> {
 }
 
 export async function fetchHederaLedger(): Promise<HederaLedgerResponse> {
-  const resp = await fetch(`${getApiBaseUrl()}/api/v1/hedera/ledger`, {
-    headers: { Accept: 'application/json' },
+  const path = '/api/v1/hedera/ledger'
+  const resp = await fetch(`${getApiBaseUrl(path)}${path}`, {
+    headers: getServerApiHeaders(),
     signal: AbortSignal.timeout(10_000),
   })
   if (!resp.ok) throw new Error(`Failed loading Hedera ledger (${resp.status})`)
@@ -164,12 +166,10 @@ export async function fetchHederaLedger(): Promise<HederaLedgerResponse> {
 }
 
 export async function fetchMcpTools(): Promise<McpToolDescriptor[]> {
-  const resp = await fetch(`${getApiBaseUrl()}/mcp`, {
+  const path = '/mcp'
+  const resp = await fetch(`${getApiBaseUrl(path)}${path}`, {
     method: 'POST',
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-    },
+    headers: getServerApiHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     signal: AbortSignal.timeout(10_000),
   })
@@ -185,10 +185,11 @@ export interface ChallengeInspectResult {
 }
 
 export async function inspectX402DislocationsChallenge(): Promise<ChallengeInspectResult> {
+  const path = '/api/v1/agent/alpha/dislocations'
   const resp = await fetch(
-    `${getApiBaseUrl()}/api/v1/agent/alpha/dislocations?limit=3&min_tvl_usd=1000`,
+    `${getApiBaseUrl(path)}${path}?limit=3&min_tvl_usd=1000`,
     {
-      headers: { Accept: 'application/json' },
+      headers: getServerApiHeaders(),
       signal: AbortSignal.timeout(10_000),
     },
   )

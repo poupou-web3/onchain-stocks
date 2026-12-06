@@ -303,7 +303,9 @@ export function DecisionHelper({
               >
                 {top.best_pool_url.includes('geckoterminal.com')
                   ? 'Deepest pool (GeckoTerminal)'
-                  : 'Deepest pool'}{' '}
+                  : top.best_pool_url.includes('hashscan.io')
+                    ? 'Deepest pool (HashScan)'
+                    : 'Deepest pool'}{' '}
                 <ExternalLink className="h-3 w-3" />
               </a>
             )}

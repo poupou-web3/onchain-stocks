@@ -21,7 +21,7 @@ export const Route = createFileRoute('/issuers')({
     buildSeoHead({
       title: 'Tokenized Stock Issuers: Buying, Minting, Redemption, Dividends & Backing Guide',
       description:
-        'Side-by-side comparison of Coinbase (Base), Robinhood Chain, Dinari, xStocks (Backed), Ondo Global Markets, Backpack Securities, and SwarmX (terminated) covering trading vs minting, redemption, dividends, legal claim, and custody.',
+        'Side-by-side comparison of Coinbase (Base), Robinhood Chain, Dinari, xStocks (Backed), Ondo Global Markets, Backpack Securities, SODAX (Hedera spoke), and SwarmX (terminated) covering trading vs minting, redemption, dividends, legal claim, and custody.',
       path: '/issuers',
       jsonLd: {
         '@context': 'https://schema.org',

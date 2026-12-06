@@ -26,6 +26,7 @@ const COMPARE_CHAINS = [
   'ink',
   'hyperevm',
   'ton',
+  'hedera',
 ] as const
 const BASKET_LIMIT = 25
 const DEFAULT_TICKERS = ['AAPL', 'NVDA', 'META', 'TSLA', 'NKE']
@@ -51,9 +52,9 @@ export const Route = createFileRoute('/compare')({
   },
   head: () =>
     buildSeoHead({
-      title: 'Compare Stock Baskets Across 9 Chains',
+      title: 'Compare Stock Baskets Across 10 Chains',
       description:
-        'Compare multi-stock baskets across Base, Robinhood Chain, Solana, Ethereum, BNB Chain, X Layer, Ink, HyperEVM, and TON: non-blended single-provider TVL, 24h DEX volume, weakest-link liquidity bottleneck, and dividend mechanics.',
+        'Compare multi-stock baskets across Base, Robinhood Chain, Solana, Ethereum, BNB Chain, X Layer, Ink, HyperEVM, TON, and Hedera: non-blended single-provider TVL, 24h DEX volume, weakest-link liquidity bottleneck, and dividend mechanics.',
       path: '/compare',
     }),
   component: ComparePage,
@@ -120,7 +121,7 @@ function ComparePage() {
             Compare Basket
           </h1>
           <span className="text-xs text-slate-500">
-            Non-blended single-provider liquidity &amp; weakest pool across 9 chains
+            Non-blended single-provider liquidity &amp; weakest pool across 10 chains
           </span>
         </div>
       </div>

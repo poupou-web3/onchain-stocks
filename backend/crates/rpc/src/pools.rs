@@ -224,10 +224,12 @@ pub async fn fetch_pool_fees(
                 }
             }
 
-            // Fallback: classic Uniswap v2 constant 0.30%
+            // Fallback: classic Uniswap v2 / SaucerSwap v1 constant 0.30%
             if fee_pips.is_none()
-                && p.dex_id.eq_ignore_ascii_case("uniswap")
-                && p.labels.iter().any(|l| l.eq_ignore_ascii_case("v2"))
+                && ((p.dex_id.eq_ignore_ascii_case("uniswap")
+                    && p.labels.iter().any(|l| l.eq_ignore_ascii_case("v2")))
+                    || (p.dex_id.eq_ignore_ascii_case("saucerswap")
+                        && p.labels.iter().any(|l| l.eq_ignore_ascii_case("v1"))))
             {
                 fee_pips = Some(3000);
             }

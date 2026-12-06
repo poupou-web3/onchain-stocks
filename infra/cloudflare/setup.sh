@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Idempotent Cloudflare setup for StockChain (stocks.0nchain.dev):
-# - Creates/reuses Managed Turnstile widget for stocks.0nchain.dev
-# - Creates/reuses Cloudflare Web Analytics (RUM) site for stocks.0nchain.dev
-# - Ensures a free-tier WAF rate-limit rule on /api/v1/uniswap/* (60 req/min/IP)
+# Idempotent Cloudflare setup for Stocks 0nchain:
+# - Creates/reuses Managed Turnstile widget for APP_HOSTNAME
+# - Creates/reuses Cloudflare Web Analytics (RUM) site for APP_HOSTNAME
+# - Ensures a WAF rate-limit rule on swap POST endpoints
 #
 # Required env:
 #   CLOUDFLARE_API_TOKEN=...
+#   CLOUDFLARE_ZONE_NAME=example.com
+#   APP_HOSTNAME=stocks.example.com
 # Optional env:
 #   CLOUDFLARE_ACCOUNT_ID=... (auto-discovered if unset)
-#   CLOUDFLARE_ZONE_NAME=0nchain.dev
-#   HOSTNAME=stocks.0nchain.dev
+#   RATE_LIMIT_PERIOD=10
+#   RATE_LIMIT_REQUESTS=15
 
 : "${CLOUDFLARE_API_TOKEN:?Set CLOUDFLARE_API_TOKEN before running}"
-ZONE_NAME="${CLOUDFLARE_ZONE_NAME:-0nchain.dev}"
-APP_HOSTNAME="${APP_HOSTNAME:-stocks.0nchain.dev}"
+: "${CLOUDFLARE_ZONE_NAME:?Set CLOUDFLARE_ZONE_NAME before running}"
+: "${APP_HOSTNAME:?Set APP_HOSTNAME before running}"
+ZONE_NAME="${CLOUDFLARE_ZONE_NAME}"
+RATE_LIMIT_PERIOD="${RATE_LIMIT_PERIOD:-10}"
+RATE_LIMIT_REQUESTS="${RATE_LIMIT_REQUESTS:-15}"
 
 cf_api() {
   local method="$1"
@@ -55,7 +60,7 @@ if [ -n "${EXISTING_SITEKEY}" ]; then
   WIDGET_JSON="$(cf_api GET "/accounts/${ACCOUNT_ID}/challenges/widgets/${EXISTING_SITEKEY}")"
 else
   echo "Creating Managed Turnstile widget for ${APP_HOSTNAME}"
-  WIDGET_JSON="$(cf_api POST "/accounts/${ACCOUNT_ID}/challenges/widgets" "{\"name\":\"StockChain (${APP_HOSTNAME})\",\"domains\":[\"${APP_HOSTNAME}\"],\"mode\":\"managed\"}")"
+  WIDGET_JSON="$(cf_api POST "/accounts/${ACCOUNT_ID}/challenges/widgets" "{\"name\":\"Stocks 0nchain (${APP_HOSTNAME})\",\"domains\":[\"${APP_HOSTNAME}\"],\"mode\":\"managed\"}")"
 fi
 
 TURNSTILE_SITE_KEY="$(printf '%s' "${WIDGET_JSON}" | python3 -c "import sys,json; print(json.load(sys.stdin)['result']['sitekey'])")"
@@ -79,14 +84,14 @@ if [ -z "${RUM_TOKEN}" ]; then
 fi
 echo "CF_WEB_ANALYTICS_TOKEN=${RUM_TOKEN}"
 
-# 3. Free WAF Rate Limit rule on /api/v1/uniswap/* (15 req / 10s per IP)
+# 3. WAF Rate Limit rule on /api/v1/uniswap/*
 EXISTING_RL_ID="$(cf_api GET "/zones/${ZONE_ID}/rulesets/phases/http_ratelimit/entrypoint" | python3 -c "
 import sys, json
 d = json.load(sys.stdin)
 print((d.get('result') or {}).get('id', ''))
 ")"
 
-RL_RULE_PAYLOAD="{\"description\":\"Rate limit StockChain swap endpoints\",\"rules\":[{\"action\":\"block\",\"description\":\"StockChain swap quote/build rate limit\",\"enabled\":true,\"expression\":\"(http.host eq \\\"${APP_HOSTNAME}\\\" and starts_with(http.request.uri.path, \\\"/api/v1/uniswap/\\\") and http.request.method eq \\\"POST\\\")\",\"ratelimit\":{\"characteristics\":[\"ip.src\"],\"period\":10,\"requests_per_period\":15,\"mitigation_timeout\":10}}]}"
+RL_RULE_PAYLOAD="{\"description\":\"Rate limit Stocks 0nchain swap endpoints\",\"rules\":[{\"action\":\"block\",\"description\":\"Stocks 0nchain swap quote/build rate limit\",\"enabled\":true,\"expression\":\"(http.host eq \\\"${APP_HOSTNAME}\\\" and starts_with(http.request.uri.path, \\\"/api/v1/uniswap/\\\") and http.request.method eq \\\"POST\\\")\",\"ratelimit\":{\"characteristics\":[\"ip.src\"],\"period\":${RATE_LIMIT_PERIOD},\"requests_per_period\":${RATE_LIMIT_REQUESTS},\"mitigation_timeout\":${RATE_LIMIT_PERIOD}}}]}"
 
 if [ -n "${EXISTING_RL_ID}" ]; then
   cf_api PUT "/zones/${ZONE_ID}/rulesets/${EXISTING_RL_ID}" "${RL_RULE_PAYLOAD}" >/dev/null || true

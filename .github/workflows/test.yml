@@ -55,9 +55,9 @@ jobs:
           HOST: 127.0.0.1
           PORT: '3000'
         run: |
-          backend/target/debug/api &
+          PORT=8080 backend/target/debug/api &
           api_pid=$!
-          node frontend/server.mjs &
+          PORT=3000 node frontend/server.mjs &
           web_pid=$!
           trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true' EXIT
           curl --silent --show-error --fail --retry 10 --retry-connrefused http://127.0.0.1:8080/readyz

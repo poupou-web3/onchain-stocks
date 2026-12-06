@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Idempotent GCP bootstrap for StockChain production (europe-west1, cost-optimized).
+# Idempotent GCP bootstrap for Stocks 0nchain production.
 # Usage:
-#   PROJECT_ID=stocks-0nchain REGION=europe-west1 GITHUB_REPO=poupou-web3/onchain-stocks ./infra/gcp/bootstrap.sh
+#   PROJECT_ID=my-gcp-project GITHUB_REPO=owner/repo REGION=europe-west1 ./infra/gcp/bootstrap.sh
 
-PROJECT_ID="${PROJECT_ID:-stocks-0nchain}"
+: "${PROJECT_ID:?Set PROJECT_ID before running}"
+: "${GITHUB_REPO:?Set GITHUB_REPO (owner/repo) before running}"
 REGION="${REGION:-europe-west1}"
-GITHUB_REPO="${GITHUB_REPO:-poupou-web3/onchain-stocks}"
 AR_REPO="${AR_REPO:-stockchain}"
 ANALYTICS_BUCKET="${ANALYTICS_BUCKET:-${PROJECT_ID}-analytics}"
 PUBSUB_TOPIC="${PUBSUB_TOPIC:-stockchain-api-events}"
 PUBSUB_SUB="${PUBSUB_SUB:-stockchain-api-events-to-gcs}"
 WIF_POOL="${WIF_POOL:-github-pool}"
 WIF_PROVIDER="${WIF_PROVIDER:-github-provider}"
+WIF_REF="${WIF_REF:-refs/heads/prod}"
 
 echo "==> Bootstrapping GCP project ${PROJECT_ID} in ${REGION}"
 gcloud config set project "${PROJECT_ID}" >/dev/null
@@ -36,7 +37,7 @@ if ! gcloud artifacts repositories describe "${AR_REPO}" --location="${REGION}" 
   gcloud artifacts repositories create "${AR_REPO}" \
     --repository-format=docker \
     --location="${REGION}" \
-    --description="StockChain backend Docker images" \
+    --description="Stocks 0nchain backend Docker images" \
     --project="${PROJECT_ID}"
 fi
 
@@ -130,9 +131,9 @@ ensure_sa() {
 }
 
 echo "==> Ensuring least-privilege Service Accounts"
-ensure_sa "stockchain-runtime" "StockChain Cloud Run Runtime"
-ensure_sa "stockchain-scheduler" "StockChain Cloud Scheduler Invoker"
-ensure_sa "github-deployer" "StockChain GitHub Actions Deployer"
+ensure_sa "stockchain-runtime" "Stocks 0nchain Cloud Run Runtime"
+ensure_sa "stockchain-scheduler" "Stocks 0nchain Cloud Scheduler Invoker"
+ensure_sa "github-deployer" "Stocks 0nchain GitHub Actions Deployer"
 
 RUNTIME_SA="stockchain-runtime@${PROJECT_ID}.iam.gserviceaccount.com"
 SCHEDULER_SA="stockchain-scheduler@${PROJECT_ID}.iam.gserviceaccount.com"
@@ -191,6 +192,7 @@ if ! gcloud iam workload-identity-pools describe "${WIF_POOL}" \
     --project="${PROJECT_ID}"
 fi
 
+WIF_CONDITION="assertion.repository == '${GITHUB_REPO}' && assertion.ref == '${WIF_REF}'"
 if ! gcloud iam workload-identity-pools providers describe "${WIF_PROVIDER}" \
   --workload-identity-pool="${WIF_POOL}" \
   --location="global" --project="${PROJECT_ID}" >/dev/null 2>&1; then
@@ -200,8 +202,14 @@ if ! gcloud iam workload-identity-pools providers describe "${WIF_PROVIDER}" \
     --display-name="GitHub Actions OIDC" \
     --issuer-uri="https://token.actions.githubusercontent.com" \
     --attribute-mapping="google.subject=assertion.sub,attribute.actor=assertion.actor,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
-    --attribute-condition="assertion.repository == '${GITHUB_REPO}'" \
+    --attribute-condition="${WIF_CONDITION}" \
     --project="${PROJECT_ID}"
+else
+  gcloud iam workload-identity-pools providers update-oidc "${WIF_PROVIDER}" \
+    --location="global" \
+    --workload-identity-pool="${WIF_POOL}" \
+    --attribute-condition="${WIF_CONDITION}" \
+    --project="${PROJECT_ID}" >/dev/null
 fi
 
 WIF_POOL_ID="projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/${WIF_POOL}"

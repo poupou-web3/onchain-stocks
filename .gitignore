@@ -14,6 +14,7 @@ mutants.out*/
 
 # Node / TanStack Start
 node_modules/
+.pnpm-store/
 frontend/.output/
 frontend/.vinxi/
 frontend/.nitro/

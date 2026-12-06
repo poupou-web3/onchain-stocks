@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Idempotently creates the 3 free-tier Cloud Scheduler jobs targeting StockChain's Cloud Run Jobs.
+# Idempotently creates the Cloud Scheduler jobs targeting Stocks 0nchain's indexer Cloud Run Jobs.
 # Run once after the indexer Cloud Run Jobs exist (or re-run safely anytime).
+# Usage:
+#   PROJECT_ID=my-gcp-project REGION=europe-west1 ./infra/gcp/setup-schedulers.sh
 
-PROJECT_ID="${PROJECT_ID:-stocks-0nchain}"
+: "${PROJECT_ID:?Set PROJECT_ID before running}"
 REGION="${REGION:-europe-west1}"
 SCHEDULER_SA="${SCHEDULER_SA:-stockchain-scheduler@${PROJECT_ID}.iam.gserviceaccount.com}"
 
@@ -38,7 +40,7 @@ upsert_schedule() {
 # 1. DEX pool refresh every 15 min (in-place updates, 0 DB storage growth)
 upsert_schedule "stockchain-indexer-dex" "*/15 * * * *" "indexer-dex"
 
-# 2. Historical snapshots every 2 hours (~2.5 MB/day, stays well inside Supabase 500 MB free tier)
+# 2. Historical snapshots every 2 hours
 upsert_schedule "stockchain-indexer-snapshots" "5 */2 * * *" "indexer-snapshots"
 
 # 3. Catalog + on-chain refresh + 45-day snapshot pruning every 4 hours

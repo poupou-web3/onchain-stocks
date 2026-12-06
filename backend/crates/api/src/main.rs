@@ -1,6 +1,13 @@
+use api::agent_handlers;
+use api::discovery;
 use api::handlers;
+use api::hedera_ledger::{self, HederaLedgerClient, HederaLedgerConfig};
+use api::mcp;
 use api::state::AppState;
 use api::uniswap_handlers;
+use api::x402::{self, RateLimiter, X402Config, X402RouteId, X402Service};
+use axum::http::HeaderName;
+use axum::middleware;
 use axum::routing::{get, post};
 use axum::Router;
 use indexer::SyncOrchestrator;
@@ -58,6 +65,25 @@ async fn main() -> anyhow::Result<()> {
     let sync = SyncOrchestrator::new(pool.clone(), rpc.clone(), solana.clone())?;
     let admin_token = std::env::var("ADMIN_TOKEN").ok().filter(|s| !s.trim().is_empty());
     let admin_enabled = admin_token.is_some();
+    let site_url = std::env::var("SITE_URL")
+        .or_else(|_| std::env::var("VITE_SITE_URL"))
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "http://localhost:3000".to_string());
+    let trust_proxy = std::env::var("TRUST_PROXY")
+        .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+        .unwrap_or(false);
+    let x402_config = X402Config::from_env(swap_fee.recipient);
+    info!(
+        x402_mode = x402_config.mode.as_str(),
+        base_rail = x402_config.base_rail.is_some(),
+        hedera_rail = x402_config.hedera_rail.is_some(),
+        trust_proxy,
+        "x402 agent payment middleware initialized"
+    );
+    let x402 = X402Service::new(x402_config);
+    let hedera_ledger = HederaLedgerClient::new(HederaLedgerConfig::from_env());
 
     let state = AppState {
         pool: pool.clone(),
@@ -69,6 +95,11 @@ async fn main() -> anyhow::Result<()> {
         sync_lock: Arc::new(Mutex::new(())),
         admin_token,
         rpc_health: Arc::new(Mutex::new(None)),
+        site_url,
+        trust_proxy,
+        x402,
+        hedera_ledger,
+        rate_limiter: RateLimiter::new(),
     };
 
     // Optional periodic background refresh loop
@@ -135,7 +166,51 @@ async fn main() -> anyhow::Result<()> {
     let cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods(Any)
-        .allow_headers(Any);
+        .allow_headers(Any)
+        .expose_headers([
+            HeaderName::from_static("payment-required"),
+            HeaderName::from_static("payment-response"),
+            HeaderName::from_static("x-payment-response"),
+            HeaderName::from_static("mcp-session-id"),
+            HeaderName::from_static("mcp-protocol-version"),
+        ]);
+
+    let agent_routes = Router::new()
+        .route(
+            "/api/v1/agent/alpha/dislocations",
+            get(agent_handlers::get_alpha_dislocations).layer(middleware::from_fn_with_state(
+                state.clone(),
+                |st, req, next| x402::enforce_x402_route(X402RouteId::Dislocations, st, req, next),
+            )),
+        )
+        .route(
+            "/api/v1/agent/route-and-quote",
+            post(agent_handlers::post_route_and_quote).layer(middleware::from_fn_with_state(
+                state.clone(),
+                |st, req, next| x402::enforce_x402_route(X402RouteId::RouteAndQuote, st, req, next),
+            )),
+        )
+        .route(
+            "/api/v1/agent/swap/prepare",
+            post(agent_handlers::post_swap_prepare).layer(middleware::from_fn_with_state(
+                state.clone(),
+                |st, req, next| x402::enforce_x402_route(X402RouteId::SwapPrepare, st, req, next),
+            )),
+        )
+        .route(
+            "/api/v1/agent/portfolio/plan",
+            post(agent_handlers::post_portfolio_plan).layer(middleware::from_fn_with_state(
+                state.clone(),
+                |st, req, next| x402::enforce_x402_route(X402RouteId::PortfolioPlan, st, req, next),
+            )),
+        )
+        .route(
+            "/api/v1/agent/screener",
+            get(agent_handlers::get_agent_screener).layer(middleware::from_fn_with_state(
+                state.clone(),
+                |st, req, next| x402::enforce_x402_route(X402RouteId::Screener, st, req, next),
+            )),
+        );
 
     let app = Router::new()
         .route("/livez", get(handlers::liveness))
@@ -153,6 +228,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/compare", get(handlers::compare_stocks))
         .route("/api/v1/issuers", get(handlers::get_issuers))
         .route("/api/v1/sitemap-data", get(handlers::get_sitemap_data))
+        .route("/api/v1/hedera/ledger", get(hedera_ledger::get_hedera_ledger))
         .route("/api/v1/uniswap/config", get(uniswap_handlers::get_uniswap_config))
         .route(
             "/api/v1/uniswap/check-approval",
@@ -169,7 +245,20 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/api/v1/uniswap/order",
             post(uniswap_handlers::submit_uniswap_order),
-        );
+        )
+        .route(
+            "/mcp",
+            post(mcp::mcp_post_handler)
+                .get(mcp::mcp_get_info)
+                .delete(mcp::mcp_delete_session),
+        )
+        .route("/openapi.json", get(discovery::get_openapi_json))
+        .route(
+            "/.well-known/agent-card.json",
+            get(discovery::well_known_agent_card),
+        )
+        .route("/.well-known/x402.json", get(discovery::well_known_x402))
+        .merge(agent_routes);
     let app = if admin_enabled {
         app.route("/api/v1/admin/sync", post(handlers::trigger_sync))
     } else {
@@ -184,7 +273,11 @@ async fn main() -> anyhow::Result<()> {
     let addr: SocketAddr = format!("{host}:{port}").parse()?;
     info!(%addr, "Tokenized Stocks Rust API listening");
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
 
     Ok(())
 }

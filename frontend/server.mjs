@@ -10,37 +10,163 @@ const serveStatic = staticMiddleware({
 const apiBase = (process.env.API_INTERNAL_URL || process.env.VITE_API_URL || 'http://127.0.0.1:8080')
   .replace(/\/$/, '')
 
+const MAX_PROXY_BODY_BYTES = 256 * 1024 // 256 KiB cap against POST body OOM DoS
+const trustUpstreamProxy = process.env.TRUST_PROXY === 'true' || process.env.TRUST_PROXY === '1'
+
+const PROXY_REQ_HEADERS = [
+  'accept',
+  'content-type',
+  'origin',
+  'access-control-request-method',
+  'access-control-request-headers',
+  'payment-signature',
+  'x-payment',
+  'x-api-key',
+  'mcp-session-id',
+  'mcp-protocol-version',
+]
+
+const PROXY_RES_HEADERS = [
+  'content-type',
+  'access-control-allow-origin',
+  'access-control-allow-methods',
+  'access-control-allow-headers',
+  'access-control-expose-headers',
+  'access-control-max-age',
+  'vary',
+  'retry-after',
+  'payment-required',
+  'payment-response',
+  'x-payment-response',
+  'x-x402-bypass',
+  'mcp-session-id',
+  'mcp-protocol-version',
+  'cache-control',
+]
+
+async function readBoundedBody(request, maxBytes) {
+  const cl = Number(request.headers.get('content-length') || '0')
+  if (Number.isFinite(cl) && cl > maxBytes) {
+    return { tooLarge: true, body: undefined }
+  }
+  if (!request.body) {
+    return { tooLarge: false, body: '' }
+  }
+  const reader = request.body.getReader()
+  const chunks = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        return { tooLarge: true, body: undefined }
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const merged = new Uint8Array(total)
+  let offset = 0
+  for (const c of chunks) {
+    merged.set(c, offset)
+    offset += c.byteLength
+  }
+  return { tooLarge: false, body: merged }
+}
+
+function isBackendPath(pathname) {
+  return (
+    pathname.startsWith('/api/v1/') ||
+    pathname === '/mcp' ||
+    pathname === '/openapi.json' ||
+    pathname === '/.well-known/x402.json' ||
+    pathname === '/.well-known/agent-card.json'
+  )
+}
+
 await serve({
   fetch: app.fetch,
   middleware: [
     async (request, next) => {
       const { pathname, search } = new URL(request.url)
-      if (pathname.startsWith('/api/v1/')) {
+      if (isBackendPath(pathname)) {
         if (pathname.startsWith('/api/v1/admin/')) {
           return new Response(null, { status: 404 })
         }
-        const isUniswapPost =
-          pathname.startsWith('/api/v1/uniswap/') && request.method === 'POST'
-        if (request.method !== 'GET' && request.method !== 'HEAD' && !isUniswapPost) {
-          return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } })
+        const isAllowedPost =
+          request.method === 'POST' &&
+          (pathname.startsWith('/api/v1/uniswap/') ||
+            pathname.startsWith('/api/v1/agent/') ||
+            pathname === '/mcp')
+        const isAllowedDelete = request.method === 'DELETE' && pathname === '/mcp'
+        const isOptions = request.method === 'OPTIONS'
+        if (
+          request.method !== 'GET' &&
+          request.method !== 'HEAD' &&
+          !isOptions &&
+          !isAllowedPost &&
+          !isAllowedDelete
+        ) {
+          return new Response(null, {
+            status: 405,
+            headers: { Allow: 'GET, HEAD, OPTIONS, POST, DELETE' },
+          })
         }
         try {
           const headers = { Accept: 'application/json' }
-          let body = undefined
-          if (isUniswapPost) {
-            headers['Content-Type'] = 'application/json'
-            body = await request.text()
+          for (const key of PROXY_REQ_HEADERS) {
+            const val = request.headers.get(key)
+            if (val) headers[key] = val
           }
+          // Only attach x-forwarded-for from the real socket peer (or append if behind a trusted proxy)
+          const socketIp = request.runtime?.node?.req?.socket?.remoteAddress
+          if (trustUpstreamProxy) {
+            const incomingXff = request.headers.get('x-forwarded-for')
+            if (incomingXff && socketIp) {
+              headers['x-forwarded-for'] = `${incomingXff}, ${socketIp}`
+            } else if (incomingXff) {
+              headers['x-forwarded-for'] = incomingXff
+            } else if (socketIp) {
+              headers['x-forwarded-for'] = socketIp
+            }
+          } else if (socketIp) {
+            headers['x-forwarded-for'] = socketIp
+          }
+
+          let body
+          if (isAllowedPost) {
+            const bounded = await readBoundedBody(request, MAX_PROXY_BODY_BYTES)
+            if (bounded.tooLarge) {
+              return Response.json(
+                { error: `Request body exceeds ${MAX_PROXY_BODY_BYTES} byte limit` },
+                { status: 413 },
+              )
+            }
+            body = bounded.body
+          }
+
           const upstream = await fetch(`${apiBase}${pathname}${search}`, {
             method: request.method,
             headers,
             body,
             redirect: 'error',
-            signal: AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]),
+            signal: AbortSignal.any([request.signal, AbortSignal.timeout(20_000)]),
           })
+          const outHeaders = new Headers()
+          for (const key of PROXY_RES_HEADERS) {
+            const val = upstream.headers.get(key)
+            if (val) outHeaders.set(key, val)
+          }
+          if (!isOptions && !outHeaders.has('content-type')) {
+            outHeaders.set('content-type', 'application/json')
+          }
           return new Response(upstream.body, {
             status: upstream.status,
-            headers: { 'Content-Type': upstream.headers.get('Content-Type') || 'application/json' },
+            headers: outHeaders,
           })
         } catch {
           return Response.json({ error: 'API unavailable' }, { status: 502 })

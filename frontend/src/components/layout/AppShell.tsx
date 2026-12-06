@@ -10,7 +10,7 @@ import { StockAvatar } from '~/components/chips/Badges'
 import { WalletButton } from '~/components/wallet/WalletButton'
 import { ChainDot, Logo, SearchIcon } from '~/components/ui/primitives'
 
-type NavKey = 'explorer' | 'trade' | 'compare' | 'chains' | 'issuers'
+type NavKey = 'explorer' | 'trade' | 'compare' | 'chains' | 'issuers' | 'agents'
 
 const NAV: Array<{ key: NavKey; to: string; label: string; icon: ReactNode }> = [
   {
@@ -65,6 +65,18 @@ const NAV: Array<{ key: NavKey; to: string; label: string; icon: ReactNode }> = 
       </svg>
     ),
   },
+  {
+    key: 'agents',
+    to: '/agents',
+    label: 'Agents',
+    icon: (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 8V4H8" />
+        <rect x="4" y="8" width="16" height="12" rx="2" />
+        <path d="M2 14h2M20 14h2M15 13v2M9 13v2" />
+      </svg>
+    ),
+  },
 ]
 
 function activeKey(pathname: string): NavKey | null {
@@ -73,6 +85,7 @@ function activeKey(pathname: string): NavKey | null {
   if (pathname.startsWith('/compare')) return 'compare'
   if (pathname.startsWith('/chains')) return 'chains'
   if (pathname.startsWith('/issuers')) return 'issuers'
+  if (pathname.startsWith('/agents')) return 'agents'
   return null
 }
 
@@ -168,7 +181,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <nav
         aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-line bg-[#0D1015] pb-safe md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-line bg-[#0D1015] pb-safe md:hidden"
       >
         {NAV.map((item) => {
           const on = item.key === active

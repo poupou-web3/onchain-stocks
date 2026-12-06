@@ -12,11 +12,21 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+#[derive(Debug)]
 pub struct ApiError(anyhow::Error, StatusCode);
 
 impl ApiError {
     pub fn new(err: anyhow::Error, status: StatusCode) -> Self {
         Self(err, status)
+    }
+
+    pub fn message_for_agent(&self) -> String {
+        if self.1.is_server_error() {
+            tracing::error!(error = %self.0, status = %self.1, "API request failed");
+            "Internal server error".to_string()
+        } else {
+            self.0.to_string()
+        }
     }
 }
 
@@ -529,7 +539,7 @@ pub async fn trigger_sync(
         ApiError(anyhow::anyhow!("Admin sync is disabled"), StatusCode::NOT_FOUND)
     })?;
     let provided = headers.get("x-admin-token").and_then(|v| v.to_str().ok());
-    if provided != Some(expected) {
+    if !provided.is_some_and(|token| crate::x402::constant_time_eq(token, expected)) {
         return Err(ApiError(
             anyhow::anyhow!("Unauthorized admin sync trigger"),
             StatusCode::UNAUTHORIZED,

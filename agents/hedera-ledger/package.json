@@ -1,0 +1,23 @@
+{
+  "name": "stockchain-hedera-ledger",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Lightweight Hedera Consensus Service (HCS) revenue & cost ledger publisher and x402 Blocky402 test client for StockChain Service Agent (zero trading).",
+  "scripts": {
+    "setup-topic": "tsx src/setup-topic.ts",
+    "publish-ledger": "tsx src/publish-ledger.ts",
+    "demo-x402": "tsx src/demo-x402-client.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hashgraph/sdk": "^2.65.0",
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/pg": "^8.11.11",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3"
+  }
+}

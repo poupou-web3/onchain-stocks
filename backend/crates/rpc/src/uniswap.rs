@@ -1308,6 +1308,48 @@ pub async fn check_onchain_approvals(
     })
 }
 
+mod permit2_allowance {
+    alloy_sol_types::sol! {
+        function approve(address token, address spender, uint160 amount, uint48 expiration) external;
+    }
+}
+
+/// Encodes a non-custodial exact-amount Permit2 `IAllowanceTransfer.approve(token, spender, amount, expiration)`
+/// transaction so autonomous agents can authorize UniversalRouter directly without manual ABI re-encoding.
+pub fn build_permit2_approve_tx(
+    chain_id: u64,
+    token: Address,
+    spender: Address,
+    amount: U256,
+    expiration: u64,
+) -> Result<ApprovalTxData> {
+    let cfg = uniswap_chain_config(chain_id)
+        .ok_or_else(|| anyhow!("Unsupported Uniswap chain ID {chain_id}"))?;
+    if token.is_zero() {
+        return Err(anyhow!("Native assets do not require Permit2 approval"));
+    }
+    if amount.is_zero() || amount > U256::from(U160::MAX) {
+        return Err(anyhow!("Permit2 approve amount must be in 1..=uint160::MAX"));
+    }
+    let amount_u160 = U160::from_be_slice(&amount.to_be_bytes::<32>()[12..32]);
+    let exp_u48 = U48::try_from(expiration)
+        .map_err(|_| anyhow!("Permit2 expiration exceeds uint48::MAX"))?;
+    let calldata = permit2_allowance::approveCall {
+        token,
+        spender,
+        amount: amount_u160,
+        expiration: exp_u48,
+    }
+    .abi_encode();
+
+    Ok(ApprovalTxData {
+        to: format!("{:#x}", cfg.permit2),
+        data: format!("0x{}", hex::encode(calldata)),
+        value: "0".to_string(),
+        chain_id,
+    })
+}
+
 /// Builds canonical EIP-712 typed data for Permit2 `PermitSingle` (IAllowanceTransfer).
 pub fn build_permit2_typed_data(
     chain_id: u64,
@@ -2105,6 +2147,38 @@ mod tests {
         assert_eq!(apply_slippage_bps(U256::from(10_000u64), 50), U256::from(9_950u64));
         assert_eq!(apply_slippage_bps(U256::from(10_000u64), 0), U256::from(10_000u64));
         assert_eq!(apply_slippage_bps(U256::from(10_000u64), 9_999), U256::from(5_000u64));
+    }
+
+    #[test]
+    fn permit2_onchain_approve_encodes_expected_selector_and_bounds() {
+        let token = address!("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913");
+        let cfg = uniswap_chain_config(8453).unwrap();
+        let tx = build_permit2_approve_tx(
+            8453,
+            token,
+            cfg.universal_router,
+            U256::from(1_000_000u64),
+            1_800_000_000,
+        )
+        .unwrap();
+        assert_eq!(tx.to.to_lowercase(), format!("{PERMIT2_ADDRESS:#x}").to_lowercase());
+        assert_eq!(tx.value, "0");
+        // Selector of Permit2 approve(address,address,uint160,uint48) == 0x87517c45
+        assert!(tx.data.starts_with("0x87517c45"));
+        assert!(
+            build_permit2_approve_tx(8453, Address::ZERO, cfg.universal_router, U256::from(1u64), 1_800_000_000)
+                .is_err()
+        );
+        assert!(
+            build_permit2_approve_tx(
+                8453,
+                token,
+                cfg.universal_router,
+                U256::from(U160::MAX) + U256::from(1u64),
+                1_800_000_000
+            )
+            .is_err()
+        );
     }
 
     #[tokio::test]

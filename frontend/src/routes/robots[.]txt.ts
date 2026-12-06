@@ -1,7 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { getSiteUrl } from '~/lib/seo'
 
-/** Search and answer-engine crawlers are welcome; server-function endpoints are not pages. */
+/** Search and answer-engine crawlers are welcome; server-function and admin endpoints are not pages. */
+const DISALLOW = ['Disallow: /_serverFn/', 'Disallow: /api/v1/admin/']
 const AI_CRAWLERS = ['GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'ClaudeBot', 'Claude-SearchBot', 'PerplexityBot', 'Google-Extended', 'Applebot-Extended']
 
 export const Route = createFileRoute('/robots.txt')({
@@ -12,10 +13,16 @@ export const Route = createFileRoute('/robots.txt')({
         const body = [
           'User-agent: *',
           'Allow: /',
-          'Disallow: /_serverFn/',
+          ...DISALLOW,
           '',
-          ...AI_CRAWLERS.flatMap((ua) => [`User-agent: ${ua}`, 'Allow: /', 'Disallow: /_serverFn/', '']),
+          ...AI_CRAWLERS.flatMap((ua) => [`User-agent: ${ua}`, 'Allow: /', ...DISALLOW, '']),
           `Sitemap: ${site}/sitemap.xml`,
+          '',
+          '# LLM & AI agent discovery',
+          `# LLMs: ${site}/llms.txt`,
+          `# MCP: ${site}/mcp`,
+          `# OpenAPI: ${site}/openapi.json`,
+          `# x402: ${site}/.well-known/x402.json`,
           '',
         ].join('\n')
         return new Response(body, {

@@ -14,13 +14,6 @@ export interface VenueTag {
 /** One short caveat per venue, most important first. */
 export function venueTag(v: TradeVenue): VenueTag | null {
   const m = chain(v.chain)
-  if (m.swap === 'uniswap' && v.outsideRouteUsd > v.routeDepthUsd && v.outsideRouteUsd >= 10_000) {
-    return {
-      label: 'Mostly outside Uniswap',
-      tone: 'warn',
-      title: `${formatUsd(v.outsideRouteUsd)} of this token's stablecoin liquidity sits in pools the in-app Uniswap swap cannot reach. The estimate uses the ${formatUsd(v.routeDepthUsd)} in Uniswap pools.`,
-    }
-  }
   if (v.routeDepthUsd > 0 && v.routeDepthUsd < THIN_VENUE_USD) {
     return {
       label: 'Thin liquidity',

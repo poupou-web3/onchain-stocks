@@ -94,7 +94,7 @@ export function ChainBadge({ chainId, compact = false }: { chainId: string; comp
   const label = compact ? m.short : `${m.name} · ${m.stable}`
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${m.pill}`}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${m.pill}`}
     >
       <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
       {label}

@@ -100,11 +100,10 @@ export function WalletButton() {
         <button
           type="button"
           onClick={openModal}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:border-emerald-400/60 hover:bg-emerald-500/25 sm:text-sm"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 transition hover:border-emerald-400/55 hover:bg-emerald-500/20"
         >
-          <Wallet className="h-4 w-4" />
+          <Wallet className="h-3.5 w-3.5" />
           <span>Connect</span>
-          <span className="hidden sm:inline">Wallet</span>
         </button>
         {modalOpen && <ConnectWalletModal onClose={closeModal} />}
       </>
@@ -349,30 +348,18 @@ function ConnectWalletModal({ onClose }: { onClose: () => void }) {
         </div>
 
         {/* Fixed Modal Footer */}
-        <div className="shrink-0 space-y-2.5 border-t border-slate-800 bg-[#0d141c] px-5 py-3.5">
-          <div className="rounded-xl border border-slate-800/80 bg-[#0b1117]/70 p-3">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              Supported Uniswap Networks
-            </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {SUPPORTED_EVM_CHAINS.map((c) => {
-                const m = chainMeta(EVM_ID_TO_CHAIN_SLUG[c.id])
-                return (
-                  <span
-                    key={c.id}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${m.pill}`}
-                  >
-                    <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
-                    {m.short} ({c.id})
-                  </span>
-                )
-              })}
-            </div>
-          </div>
-
-          <div className="text-center text-[11px] text-slate-500">
-            Non-custodial swaps routed through official Uniswap Universal Router v2.1.2 &amp; Permit2.
-          </div>
+        <div className="shrink-0 border-t border-slate-800/80 bg-[#0d141c] px-5 py-3 text-center text-[11px] text-slate-400">
+          Supports{' '}
+          {SUPPORTED_EVM_CHAINS.map((c, idx) => {
+            const m = chainMeta(EVM_ID_TO_CHAIN_SLUG[c.id])
+            return (
+              <span key={c.id}>
+                {idx > 0 ? ' · ' : ''}
+                <span className={m.text}>{m.short}</span>
+              </span>
+            )
+          })}{' '}
+          via Uniswap Universal Router
         </div>
       </div>
     </div>,

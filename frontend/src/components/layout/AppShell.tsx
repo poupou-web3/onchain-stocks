@@ -75,7 +75,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       key: 'issuers',
       to: '/issuers' as const,
       params: undefined,
-      label: 'Issuers & Rules',
+      label: 'Issuers',
       icon: BookOpen,
       active: pathname.startsWith('/issuers'),
     },
@@ -85,7 +85,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const healthyRpcCount = rpcEntries.filter(([, r]) => r.healthy).length
   const rpcHealthy = rpcEntries.length === 0 ? true : healthyRpcCount === rpcEntries.length
   const rpcTooltip = health
-    ? rpcEntries
+    ? `RPC ${healthyRpcCount}/${rpcEntries.length} · ` +
+      rpcEntries
         .map(([cid, r]) => `${chainMeta(cid).short}: ${r.healthy ? `${r.latency_ms}ms` : 'err'}`)
         .join(' · ')
     : 'Checking RPC health'
@@ -93,18 +94,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-[#0b1117] text-slate-100">
       {/* Top navigation bar */}
-      <header className="sticky top-0 z-40 border-b border-slate-800/80 bg-[#0b1117]/90 backdrop-blur-md pt-safe">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
-          <div className="flex items-center gap-6">
-            <Link to="/" className="flex items-center gap-2.5 font-semibold tracking-tight text-white">
-              <img src="/icons/icon.svg" alt="StockChain" className="h-7 w-7 rounded-lg" />
-              <span className="text-base font-bold">StockChain</span>
-              <span className="hidden rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-emerald-300 sm:inline-block">
-                5 Chains
-              </span>
+      <header className="sticky top-0 z-40 border-b border-slate-800/70 bg-[#0b1117]/90 backdrop-blur-md pt-safe">
+        <div className="mx-auto flex h-13 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+          <div className="flex items-center gap-5">
+            <Link to="/" className="flex items-center gap-2 font-semibold tracking-tight text-white">
+              <img src="/icons/icon.svg" alt="StockChain" className="h-6 w-6 rounded-md" />
+              <span className="text-[15px] font-bold">StockChain</span>
             </Link>
 
-            <nav className="hidden items-center gap-1 md:flex">
+            <nav className="hidden items-center gap-0.5 md:flex">
               {navItems.map((item) => {
                 const Icon = item.icon
                 return (
@@ -112,13 +110,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     key={item.key}
                     to={item.to}
                     params={item.params as never}
-                    className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+                    className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition ${
                       item.active
-                        ? 'bg-slate-800/90 text-white'
-                        : 'text-slate-400 hover:bg-slate-800/40 hover:text-slate-200'
+                        ? 'bg-slate-800/80 text-white'
+                        : 'text-slate-400 hover:bg-slate-800/35 hover:text-slate-200'
                     }`}
                   >
-                    <Icon className="h-4 w-4" />
+                    <Icon className="h-3.5 w-3.5" />
                     {item.label}
                   </Link>
                 )
@@ -126,30 +124,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </nav>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 text-sm text-slate-400 transition hover:border-slate-700 hover:text-slate-200"
+              title="Quick search (⌘K)"
+              className="flex items-center gap-1.5 rounded-lg border border-slate-800/90 bg-slate-900/70 px-2.5 py-1.5 text-xs text-slate-400 transition hover:border-slate-700 hover:text-slate-200"
             >
-              <Search className="h-4 w-4" />
-              <span className="hidden sm:inline">Search ticker, ISIN, 0x…</span>
-              <kbd className="hidden rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 md:inline">
-                ⌘K
-              </kbd>
+              <Search className="h-3.5 w-3.5" />
+              <kbd className="hidden font-mono text-[10px] text-slate-500 sm:inline">⌘K</kbd>
             </button>
 
-            <div
+            <span
               title={rpcTooltip}
-              className="hidden items-center gap-1.5 rounded-full border border-slate-800 bg-slate-900/70 px-2.5 py-1 text-[11px] text-slate-400 lg:flex"
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${rpcHealthy ? 'bg-emerald-400' : 'bg-amber-400'}`}
-              />
-              <span>
-                RPC {rpcEntries.length > 0 ? `${healthyRpcCount}/${rpcEntries.length}` : ''}
-              </span>
-            </div>
+              aria-label={rpcTooltip}
+              className={`hidden h-2 w-2 rounded-full lg:inline-block ${
+                rpcHealthy ? 'bg-emerald-400/80' : 'bg-amber-400 animate-pulse'
+              }`}
+            />
 
             <WalletButton />
           </div>
@@ -157,12 +149,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </header>
 
       {/* Main page content (extra bottom padding on mobile for sticky bottom nav) */}
-      <main className="mx-auto max-w-7xl px-4 pb-24 pt-5 sm:px-6 md:pb-14">{children}</main>
+      <main className="mx-auto max-w-7xl px-4 pb-24 pt-5 sm:px-6 md:pb-12">{children}</main>
 
-      {/* Mobile native-feel sticky bottom tab bar */}
+      {/* Mobile sticky bottom tab bar */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-800/90 bg-[#0d141c]/95 backdrop-blur-lg pb-safe md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-800/80 bg-[#0d141c]/95 backdrop-blur-lg pb-safe md:hidden"
       >
         <div className="grid grid-cols-5">
           {navItems.map((item) => {
@@ -172,12 +164,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 key={item.key}
                 to={item.to}
                 params={item.params as never}
-                className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium transition ${
+                className={`flex flex-col items-center justify-center gap-1 py-2 text-[11px] font-medium transition ${
                   item.active ? 'text-emerald-400' : 'text-slate-400'
                 }`}
               >
-                <Icon className="h-5 w-5" />
-                <span>{item.label.split(' ')[0]}</span>
+                <Icon className="h-4 w-4" />
+                <span>{item.label}</span>
               </Link>
             )
           })}

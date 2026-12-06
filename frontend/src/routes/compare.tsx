@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { GitCompareArrows, Plus, Star, X } from 'lucide-react'
+import { Plus, Star, X } from 'lucide-react'
 import { fetchCompare } from '~/lib/api'
 import type { CompareResponse } from '~/lib/types'
 import { formatUsd } from '~/lib/format'
@@ -25,8 +25,8 @@ function basketTickers(value: string) {
 }
 
 const PRESETS = [
-  { label: 'Magnificent 7', tickers: ['AAPL', 'MSFT', 'NVDA', 'GOOGL', 'AMZN', 'META', 'TSLA'] },
-  { label: 'Dividend Blue Chips', tickers: ['AAPL', 'NKE', 'MSFT', 'JNJ', 'XOM', 'KO'] },
+  { label: 'Mag 7', tickers: ['AAPL', 'MSFT', 'NVDA', 'GOOGL', 'AMZN', 'META', 'TSLA'] },
+  { label: 'Dividends', tickers: ['AAPL', 'NKE', 'MSFT', 'JNJ', 'XOM', 'KO'] },
   { label: 'Crypto & ETFs', tickers: ['MSTR', 'COIN', 'CRCL', 'SPY', 'QQQ'] },
 ]
 
@@ -55,7 +55,9 @@ function ComparePage() {
   const { favorites, count: favCount, setFavorites } = useFavorites()
   const [tickers, setTickers] = useState(initial.requested_tickers)
   const [input, setInput] = useState('')
-  const [limitHit, setLimitHit] = useState(() => basketTickers(search.tickers ?? '').length > BASKET_LIMIT)
+  const [limitHit, setLimitHit] = useState(
+    () => basketTickers(search.tickers ?? '').length > BASKET_LIMIT,
+  )
   const [orderSizeInput, setOrderSizeInput] = useState('25000')
   const parsedOrderSize = Number(orderSizeInput)
   const orderSize =
@@ -79,15 +81,17 @@ function ComparePage() {
     enabled: tickers.length > 0,
   })
 
-  const active: CompareResponse = tickers.length ? data ?? initial : {
-    requested_tickers: [],
-    missing_tickers: [],
-    order_size_usd: orderSize,
-    equal_weight_per_stock_usd: 0,
-    unallocated_order_usd: orderSize,
-    basket_summary: {},
-    items: [],
-  }
+  const active: CompareResponse = tickers.length
+    ? (data ?? initial)
+    : {
+        requested_tickers: [],
+        missing_tickers: [],
+        order_size_usd: orderSize,
+        equal_weight_per_stock_usd: 0,
+        unallocated_order_usd: orderSize,
+        basket_summary: {},
+        items: [],
+      }
   const verdict = active.items.length > 0 ? computeWatchlistVerdict(active.items) : null
 
   const addTicker = () => {
@@ -98,23 +102,22 @@ function ComparePage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-emerald-400">
-          <GitCompareArrows className="h-4 w-4" /> Basket & Constituent Comparator
+    <div className="space-y-4">
+      {/* Compact Header */}
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+          <h1 className="text-lg font-semibold tracking-tight text-white sm:text-xl">
+            Compare Basket
+          </h1>
+          <span className="text-xs text-slate-500">
+            Non-blended single-provider liquidity &amp; weakest pool across 5 chains
+          </span>
         </div>
-        <h1 className="mt-1 text-2xl font-bold text-white sm:text-3xl">
-          Compare Stocks Across 5 Chains
-        </h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Test a single stock or multi-stock basket to see coverage, non-blended single-provider liquidity, and the weakest constituent pool on each chain.
-        </p>
       </div>
 
-      {/* Controls */}
-      <section className="rounded-2xl border border-slate-800 bg-[#101822] p-4 space-y-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-slate-400">Presets:</span>
+      {/* Compact Controls */}
+      <section className="rounded-2xl border border-slate-800/80 bg-[#101822] p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center gap-1.5">
           {favCount > 0 && (
             <button
               type="button"
@@ -122,10 +125,10 @@ function ComparePage() {
                 setLimitHit(favorites.length > BASKET_LIMIT)
                 setTickers(favorites.slice(0, BASKET_LIMIT))
               }}
-              className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
             >
               <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-              My Favorites ({favCount})
+              Favorites ({favCount})
             </button>
           )}
           {PRESETS.map((p) => (
@@ -136,55 +139,51 @@ function ComparePage() {
                 setLimitHit(false)
                 setTickers(p.tickers)
               }}
-              className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-200 hover:border-emerald-500/40"
+              className="rounded-lg border border-slate-800 bg-[#0b1117] px-2.5 py-1 text-xs font-medium text-slate-300 transition hover:border-slate-700 hover:text-white"
             >
               {p.label}
             </button>
           ))}
-          <button
-            type="button"
-            onClick={() => setFavorites(tickers)}
-            className="ml-auto inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-300 hover:border-amber-500/40 hover:text-amber-200"
-          >
-            <Star className="h-3 w-3" /> Save Basket as Favorites
-          </button>
+          {tickers.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setFavorites(tickers)}
+              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0b1117] px-2.5 py-1 text-xs text-slate-400 transition hover:border-amber-500/40 hover:text-amber-200"
+            >
+              <Star className="h-3 w-3" /> Save as Favorites
+            </button>
+          )}
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div className="sm:col-span-2">
-            <label className="text-[11px] uppercase tracking-wider text-slate-400">
-              Add Ticker(s)
-            </label>
-            <div className="mt-1 flex gap-2">
-              <input
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    addTicker()
-                  }
-                }}
-                placeholder="e.g. MSFT, SPY, PLTR..."
-                className="w-full rounded-xl border border-slate-700 bg-[#0b1117] px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500"
-              />
-              <button
-                type="button"
-                onClick={addTicker}
-                className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
-              >
-                <Plus className="h-4 w-4" /> Add
-              </button>
-            </div>
+        <div className="grid gap-2.5 sm:grid-cols-3">
+          <div className="flex gap-2 sm:col-span-2">
+            <input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  addTicker()
+                }
+              }}
+              placeholder="Add tickers (e.g. MSFT, SPY, PLTR)…"
+              className="w-full rounded-xl border border-slate-800 bg-[#0b1117] px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-500 sm:text-sm"
+            />
+            <button
+              type="button"
+              onClick={addTicker}
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add
+            </button>
           </div>
 
-          <div>
-            <label className="text-[11px] uppercase tracking-wider text-slate-400">
-              Total Basket Investment ($)
-            </label>
+          <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-[#0b1117] px-3 py-1.5">
+            <span className="shrink-0 text-[11px] text-slate-500">Basket $</span>
             <input
               type="text"
               inputMode="decimal"
+              aria-label="Total Basket Investment ($)"
               value={orderSizeInput}
               onChange={(e) => {
                 const raw = e.target.value.replace(/,/g, '')
@@ -198,39 +197,45 @@ function ComparePage() {
                 }
               }}
               placeholder="0"
-              className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0b1117] px-3 py-2 font-mono text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500"
+              className="w-full bg-transparent text-right font-mono text-xs text-white outline-none sm:text-sm"
             />
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
-          {tickers.map((t) => (
-            <span
-              key={t}
-              className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900 px-3 py-1 font-mono text-xs font-semibold text-white"
-            >
-              {t}
-              <button
-                type="button"
-                onClick={() => {
-                  setLimitHit(false)
-                  setTickers((prev) => prev.filter((x) => x !== t))
-                }}
-                className="text-slate-400 hover:text-white"
+        {tickers.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {tickers.map((t) => (
+              <span
+                key={t}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0b1117] px-2.5 py-0.5 font-mono text-xs font-semibold text-white"
               >
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          ))}
-        </div>
-        {limitHit && <p className="text-xs text-amber-300">Showing the first {BASKET_LIMIT} distinct tickers.</p>}
+                {t}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLimitHit(false)
+                    setTickers((prev) => prev.filter((x) => x !== t))
+                  }}
+                  className="text-slate-500 hover:text-white"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        {limitHit && (
+          <p className="text-xs text-amber-300">Showing the first {BASKET_LIMIT} distinct tickers.</p>
+        )}
       </section>
 
-      {/* Overall Advantage Verdict */}
+      {/* Single Unified 5-Chain Scoreboard (replaces duplicate 5+5 chain card grids) */}
       {verdict && (
         <WatchlistVerdictCard
           verdict={verdict}
           favorites={tickers}
+          hideCompareLink
+          perStockUsd={active.equal_weight_per_stock_usd}
           onClear={() => {
             setLimitHit(false)
             setTickers([])
@@ -238,150 +243,109 @@ function ComparePage() {
         />
       )}
 
-      {/* Chain Basket Summary Cards */}
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        {COMPARE_CHAINS.filter((cid) => active.basket_summary[cid]).map((cid) => {
-          const sum = active.basket_summary[cid]
-          return (
-            <div key={cid} className="rounded-2xl border border-slate-800 bg-[#101822] p-4">
-              <div className="flex items-center justify-between gap-2">
-                <ChainBadge chainId={cid} compact />
-                <span className="font-mono text-[10px] text-slate-500">
-                  {formatUsd(active.equal_weight_per_stock_usd)}/ea
-                </span>
-              </div>
-              <div className="mt-3 grid grid-cols-2 gap-2.5">
-                <div>
-                  <div className="text-[10px] text-slate-400">Covered</div>
-                  <div className="mt-0.5 font-mono text-sm font-bold text-white">
-                    {sum.covered_count}/{active.requested_tickers.length}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-slate-400">With DEX</div>
-                  <div className="mt-0.5 font-mono text-sm font-bold text-white">
-                    {sum.with_dex_liquidity_count}/{active.requested_tickers.length}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-slate-400">Best-Venue TVL</div>
-                  <div className="mt-0.5 font-mono text-sm font-bold text-white">
-                    {formatUsd(sum.total_tvl_usd)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-slate-400">Weakest Pool</div>
-                  <div className="mt-0.5 font-mono text-sm font-bold text-amber-300">
-                    {formatUsd(sum.weakest_largest_pool_tvl_usd)}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )
-        })}
-      </section>
-
       {active.missing_tickers.length > 0 && (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
-          Not found in any active chain catalog:{' '}
-          <span className="font-mono font-bold">{active.missing_tickers.join(', ')}</span>
-          {' · '}{formatUsd(active.unallocated_order_usd)} unallocated
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          Not found: <span className="font-mono font-bold">{active.missing_tickers.join(', ')}</span>
+          {' · '}
+          {formatUsd(active.unallocated_order_usd)} unallocated
         </div>
       )}
 
       {/* Constituent Comparison Table */}
-      <section className="overflow-hidden rounded-2xl border border-slate-800 bg-[#101822]">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-slate-800 bg-[#0d141c] text-[11px] uppercase tracking-wider text-slate-400">
-                <th className="px-4 py-3">Stock</th>
-                <th className="px-3 py-3">Best Venue</th>
-                {COMPARE_CHAINS.map((cid) => (
-                  <th key={cid} className={`px-3 py-3 text-right ${chainMeta(cid).text}`}>
-                    {chainMeta(cid).short}
-                  </th>
-                ))}
-                <th className="px-4 py-3">Dividends</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60">
-              {active.items.map((item) => {
-                const rec = recommendVenueForStock(item)
-                return (
-                  <tr key={item.ticker} className="hover:bg-slate-800/30">
-                    <td className="px-4 py-3">
-                      <Link
-                        to="/stocks/$ticker"
-                        params={{ ticker: item.ticker }}
-                        className="flex items-center gap-2.5"
-                      >
-                        <StockAvatar ticker={item.ticker} logoUrl={item.logo_url} size="sm" />
-                        <div>
-                          <div className="font-mono font-bold text-white hover:text-emerald-300">
-                            {item.ticker}
-                          </div>
-                          <div className="max-w-[160px] truncate text-[11px] text-slate-400">
-                            {item.name}
-                          </div>
-                        </div>
-                      </Link>
-                    </td>
-                    <td className="px-3 py-3">
-                      {rec.winnerChainId ? (
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <ChainBadge chainId={rec.winnerChainId} compact />
-                            <span className="text-[11px] font-medium text-slate-200">
-                              {rec.winnerProviderName}
-                            </span>
-                          </div>
-                          <div className="mt-0.5 font-mono text-[10px] text-slate-400">
-                            {rec.reason}
-                          </div>
-                        </div>
-                      ) : (
-                        <span className="text-slate-500">—</span>
-                      )}
-                    </td>
-                    {COMPARE_CHAINS.map((cid) => {
-                      const m = item.by_chain[cid]
-                      return (
-                        <td key={cid} className="px-3 py-3 text-right font-mono tabular-nums">
-                          {m ? (
-                            <div>
-                              <div className="font-semibold text-slate-100">
-                                {formatUsd(m.best_provider_tvl_usd)}
-                              </div>
-                              <div className="text-[10px] text-slate-500">
-                                {m.best_provider_id
-                                  ? `${shortProviderName(m.best_provider_id)} · `
-                                  : ''}
-                                {m.observed_pool_count}p
-                              </div>
+      {active.items.length > 0 && (
+        <section className="overflow-hidden rounded-2xl border border-slate-800/80 bg-[#101822]">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-800/80 bg-[#0d141c] text-[11px] uppercase tracking-wider text-slate-400">
+                  <th className="px-4 py-2.5">Stock</th>
+                  <th className="px-3 py-2.5">Best Venue</th>
+                  {COMPARE_CHAINS.map((cid) => (
+                    <th key={cid} className={`px-3 py-2.5 text-right ${chainMeta(cid).text}`}>
+                      {chainMeta(cid).short}
+                    </th>
+                  ))}
+                  <th className="px-4 py-2.5">Dividends</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/50">
+                {active.items.map((item) => {
+                  const rec = recommendVenueForStock(item)
+                  return (
+                    <tr key={item.ticker} className="hover:bg-slate-800/25">
+                      <td className="px-4 py-2.5">
+                        <Link
+                          to="/stocks/$ticker"
+                          params={{ ticker: item.ticker }}
+                          className="flex items-center gap-2.5"
+                        >
+                          <StockAvatar ticker={item.ticker} logoUrl={item.logo_url} size="sm" />
+                          <div>
+                            <div className="font-mono font-bold text-white hover:text-emerald-300">
+                              {item.ticker}
                             </div>
-                          ) : (
-                            <span className="text-slate-600">—</span>
-                          )}
-                        </td>
-                      )
-                    })}
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap gap-1">
-                        {Array.from(
-                          new Map(item.dividend_chips.map((c) => [c.mode, c])).values(),
-                        ).map((c) => (
-                          <DividendChip key={c.mode} mode={c.mode} label={c.label} compact />
-                        ))}
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
+                            <div className="max-w-[150px] truncate text-[11px] text-slate-400">
+                              {item.name}
+                            </div>
+                          </div>
+                        </Link>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {rec.winnerChainId ? (
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <ChainBadge chainId={rec.winnerChainId} compact />
+                              <span className="text-[11px] font-medium text-slate-200">
+                                {rec.winnerProviderName}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 font-mono text-[10px] text-slate-500">
+                              {rec.reason}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-500">—</span>
+                        )}
+                      </td>
+                      {COMPARE_CHAINS.map((cid) => {
+                        const m = item.by_chain[cid]
+                        return (
+                          <td key={cid} className="px-3 py-2.5 text-right font-mono tabular-nums">
+                            {m ? (
+                              <div>
+                                <div className="font-semibold text-slate-100">
+                                  {formatUsd(m.best_provider_tvl_usd)}
+                                </div>
+                                <div className="text-[10px] text-slate-500">
+                                  {m.best_provider_id
+                                    ? `${shortProviderName(m.best_provider_id)} · `
+                                    : ''}
+                                  {m.observed_pool_count}p
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-slate-600">—</span>
+                            )}
+                          </td>
+                        )
+                      })}
+                      <td className="px-4 py-2.5">
+                        <div className="flex flex-wrap gap-1">
+                          {Array.from(
+                            new Map(item.dividend_chips.map((c) => [c.mode, c])).values(),
+                          ).map((c) => (
+                            <DividendChip key={c.mode} mode={c.mode} label={c.label} compact />
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </div>
   )
 }

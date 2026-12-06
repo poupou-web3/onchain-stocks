@@ -15,6 +15,7 @@ import {
   ArrowDownUp,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   ExternalLink,
   Info,
   Loader2,
@@ -31,12 +32,10 @@ import {
   formatFeePips,
   formatMultiplier,
   formatPrice,
-  formatUsd,
   shortenAddress,
 } from '~/lib/format'
 import {
   CHAIN_SLUG_TO_EVM_ID,
-  NATIVE_TOKEN_ADDRESS,
   PAY_TOKENS_BY_CHAIN,
   erc20Abi,
   explorerAddressUrl,
@@ -57,8 +56,9 @@ import {
   type PermitSingleSignedPayload,
   type PermitTypedData,
 } from '~/lib/uniswapApi'
-import { ChainBadge, chainMeta } from '~/components/chips/Badges'
+import { chainMeta, shortProviderName } from '~/components/chips/Badges'
 import { useWalletModal } from '~/components/wallet/Web3Provider'
+import { QuoteTokenPicker, VenuePicker } from './SwapPickers'
 
 const SLIPPAGE_PRESETS_BPS = [10, 50, 100, 200] // 0.1%, 0.5%, 1.0%, 2.0%
 
@@ -187,7 +187,7 @@ export function UniswapSwapWidget({
   const [routingMode, setRoutingMode] = useState<'auto' | 'trading_api' | 'onchain_direct'>('auto')
   const [forcedPoolId, setForcedPoolId] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [showCandidates, setShowCandidates] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
 
   // Transaction lifecycle state
   const [txPhase, setTxPhase] = useState<
@@ -578,20 +578,13 @@ export function UniswapSwapWidget({
   // Empty state if stock only exists on Solana / non-EVM
   if (evmDeployments.length === 0 || !selectedDep || !targetChainId || !tokenIn || !tokenOut) {
     return (
-      <section className="rounded-2xl border border-slate-800 bg-[#101822] p-5">
-        <div className="flex items-center gap-2 text-pink-300">
-          <Sparkles className="h-4 w-4" />
-          <span className="text-xs font-semibold uppercase tracking-wider">
-            Uniswap On-Chain Swap
-          </span>
+      <section className="rounded-2xl border border-slate-800/80 bg-[#101822] p-4">
+        <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+          <Sparkles className="h-3.5 w-3.5 text-pink-400" />
+          Uniswap Swap Unavailable
         </div>
-        <h2 className="mt-1 text-base font-bold text-white">
-          No EVM Deployment Available for {ticker}
-        </h2>
-        <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-          {ticker} is currently listed only on non-EVM networks (such as Solana). Uniswap v4/v3 and
-          Trading API swaps are available for tokenized stock deployments on Base (8453), Robinhood
-          Chain (4663), Ethereum (1), and BNB Smart Chain (56).
+        <p className="mt-1 text-xs leading-relaxed text-slate-400">
+          {ticker} has no EVM deployment yet. Swaps support Base, Robinhood Chain, Ethereum, and BSC.
         </p>
       </section>
     )
@@ -621,49 +614,69 @@ export function UniswapSwapWidget({
     quote?.interface_fee.side === 'input' ? tokenIn.symbol : tokenOut.symbol
   const feeTokenDecimals =
     quote?.interface_fee.side === 'input' ? tokenIn.decimals : tokenOut.decimals
+  const hasNonUnitMultiplier = Math.abs(selectedDep.ui_multiplier - 1) > 0.0001
+
+  const selectDeployment = (depId: number) => {
+    setSelectedDepId(depId)
+    setForcedPoolId(null)
+    onClearForcedPool?.()
+    setTxPhase('idle')
+    setTxError(null)
+    setSwapTxHash(undefined)
+  }
 
   return (
     <section
       id="uniswap-swap-panel"
-      className="rounded-2xl border border-slate-800 bg-[#101822] p-4 sm:p-5"
+      className="rounded-2xl border border-slate-800/80 bg-[#101822] p-4"
     >
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-pink-500/35 bg-pink-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-pink-200">
-              <Sparkles className="h-3 w-3" />
-              Powered by Uniswap
-            </span>
-            <span className="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-slate-300">
-              Universal Router v2.1.2 · Permit2
-            </span>
-            {configuredFeeBps > 0 && (
-              <span
-                title="StockChain charges a transparent interface fee settled atomically via Uniswap Universal Router in addition to LP pool fees."
-                className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] text-sky-200"
-              >
-                {configuredFeePct} ({configuredFeeBps} bps) fee
-              </span>
-            )}
-            {uniswapConfig?.trading_api_enabled && (
-              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-                Trading API Live
-              </span>
+      {/* Compact Header: Buy/Sell Toggle + Title + Refresh/Slippage */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b1117] p-0.5 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => {
+                if (side !== 'buy') handleFlipSide()
+              }}
+              className={`rounded-md px-2.5 py-1 transition ${
+                side === 'buy'
+                  ? 'bg-emerald-500/20 text-emerald-200'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Buy
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (side !== 'sell') handleFlipSide()
+              }}
+              className={`rounded-md px-2.5 py-1 transition ${
+                side === 'sell'
+                  ? 'bg-rose-500/20 text-rose-200'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Sell
+            </button>
+          </div>
+
+          <div className="min-w-0 truncate">
+            <span className="font-mono text-sm font-bold text-white">{ticker}</span>
+            {stockName && !compact && (
+              <span className="ml-1.5 hidden text-xs text-slate-400 sm:inline">{stockName}</span>
             )}
           </div>
-          <h2 className="mt-1.5 text-lg font-bold text-white sm:text-xl">
-            Trade {ticker} {stockName && !compact ? <span className="font-normal text-slate-400">· {stockName}</span> : null}
-          </h2>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={() => quoteQuery.refetch()}
             disabled={quoteQuery.isFetching}
             title="Refresh live Uniswap quote"
-            className="rounded-lg border border-slate-800 bg-[#0b1117] p-2 text-slate-400 transition hover:border-slate-700 hover:text-white disabled:opacity-40"
+            className="rounded-lg border border-slate-800 bg-[#0b1117] p-1.5 text-slate-400 transition hover:border-slate-700 hover:text-white disabled:opacity-40"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${quoteQuery.isFetching ? 'animate-spin text-emerald-400' : ''}`} />
           </button>
@@ -671,7 +684,7 @@ export function UniswapSwapWidget({
             type="button"
             onClick={() => setSettingsOpen((v) => !v)}
             title="Slippage & routing settings"
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
               settingsOpen
                 ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
                 : 'border-slate-800 bg-[#0b1117] text-slate-300 hover:border-slate-700 hover:text-white'
@@ -685,10 +698,10 @@ export function UniswapSwapWidget({
 
       {/* Collapsible Settings Drawer */}
       {settingsOpen && (
-        <div className="mt-3 rounded-xl border border-slate-800 bg-[#0b1117] p-3.5 text-xs space-y-3">
+        <div className="mt-3 rounded-xl border border-slate-800 bg-[#0b1117] p-3 text-xs space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium text-slate-300">Max Slippage Tolerance</span>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-slate-400">Slippage</span>
+            <div className="flex flex-wrap items-center gap-1">
               {SLIPPAGE_PRESETS_BPS.map((bps) => (
                 <button
                   key={bps}
@@ -697,7 +710,7 @@ export function UniswapSwapWidget({
                     setSlippageBps(bps)
                     setCustomSlippage('')
                   }}
-                  className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] transition ${
+                  className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition ${
                     slippageBps === bps && !customSlippage
                       ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200'
                       : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
@@ -706,7 +719,7 @@ export function UniswapSwapWidget({
                   {(bps / 100).toFixed(1)}%
                 </button>
               ))}
-              <div className="flex items-center rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5">
+              <div className="flex items-center rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5">
                 <input
                   type="text"
                   inputMode="decimal"
@@ -722,20 +735,20 @@ export function UniswapSwapWidget({
                     }
                   }}
                   placeholder="Custom"
-                  className="w-14 bg-transparent font-mono text-[11px] text-white placeholder-slate-500 outline-none"
+                  className="w-12 bg-transparent font-mono text-[11px] text-white placeholder-slate-500 outline-none"
                 />
                 <span className="text-[11px] text-slate-500">%</span>
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5">
-            <span className="font-medium text-slate-300">Uniswap Routing Engine</span>
-            <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2">
+            <span className="text-slate-400">Router</span>
+            <div className="flex flex-wrap gap-1">
               {(
                 [
-                  { id: 'auto', label: 'Auto (Best)' },
-                  { id: 'onchain_direct', label: 'On-Chain v4/v3/v2' },
+                  { id: 'auto', label: 'Auto' },
+                  { id: 'onchain_direct', label: 'On-Chain' },
                   { id: 'trading_api', label: 'Trading API' },
                 ] as const
               ).map((opt) => (
@@ -749,7 +762,7 @@ export function UniswapSwapWidget({
                       ? 'Set UNISWAP_API_KEY in .env to enable Trading API mode'
                       : undefined
                   }
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                  className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
                     routingMode === opt.id
                       ? 'border-sky-500/45 bg-sky-500/15 text-sky-200'
                       : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
@@ -763,60 +776,20 @@ export function UniswapSwapWidget({
         </div>
       )}
 
-      {/* Deployment / Provider x Chain Selector */}
-      <div className="mt-4">
-        <div className="mb-1.5 flex items-center justify-between text-[11px]">
-          <span className="font-medium uppercase tracking-wider text-slate-400">
-            Select Tokenized Stock Venue ({evmDeployments.length} EVM)
-          </span>
-          <span className="font-mono text-slate-500">
-            Multiplier {formatMultiplier(selectedDep.ui_multiplier)}
-          </span>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {evmDeployments.map((dep) => {
-            const m = chainMeta(dep.chain_id)
-            const active = dep.id === selectedDep.id
-            return (
-              <button
-                key={dep.id}
-                type="button"
-                onClick={() => {
-                  setSelectedDepId(dep.id)
-                  setForcedPoolId(null)
-                  onClearForcedPool?.()
-                  setTxPhase('idle')
-                  setTxError(null)
-                  setSwapTxHash(undefined)
-                }}
-                className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition ${
-                  active
-                    ? 'border-emerald-500/45 bg-emerald-500/12 text-white'
-                    : 'border-slate-800 bg-[#0b1117] text-slate-300 hover:border-slate-700 hover:text-white'
-                }`}
-              >
-                <span className={`h-2 w-2 shrink-0 rounded-full ${m.dot}`} />
-                <span className="font-mono font-bold">{dep.token_symbol}</span>
-                <span className="text-[11px] text-slate-400">
-                  {dep.issuer_name.split(' ')[0]} · {m.short}
-                </span>
-                {dep.all_tvl_usd > 0 && (
-                  <span className="font-mono text-[10px] text-emerald-300">
-                    {formatUsd(dep.all_tvl_usd)}
-                  </span>
-                )}
-              </button>
-            )
-          })}
-        </div>
+      {/* Custom Venue Selector Popover */}
+      <div className="mt-3">
+        <VenuePicker
+          deployments={evmDeployments}
+          selected={selectedDep}
+          onSelect={selectDeployment}
+        />
       </div>
 
-      {/* Pinned Pool Banner (if triggered from AllPairsTable) */}
+      {/* Pinned Pool Banner (if triggered from Pools table) */}
       {forcedPoolId && (
-        <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-pink-500/35 bg-pink-500/10 px-3 py-2 text-xs text-pink-200">
+        <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-pink-500/30 bg-pink-500/10 px-2.5 py-1.5 text-[11px] text-pink-200">
           <span>
-            Quoting pinned Uniswap pool{' '}
-            <span className="font-mono font-semibold">{shortenAddress(forcedPoolId)}</span>
+            Pinned pool <span className="font-mono font-semibold">{shortenAddress(forcedPoolId)}</span>
           </span>
           <button
             type="button"
@@ -824,54 +797,24 @@ export function UniswapSwapWidget({
               setForcedPoolId(null)
               onClearForcedPool?.()
             }}
-            className="inline-flex items-center gap-1 rounded-md border border-pink-400/30 px-2 py-0.5 text-[11px] hover:bg-pink-500/20"
+            className="inline-flex items-center gap-0.5 text-pink-300 hover:text-white"
           >
-            Auto-route <X className="h-3 w-3" />
+            Auto <X className="h-3 w-3" />
           </button>
         </div>
       )}
 
-      {/* Buy / Sell Tabs */}
-      <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-xl border border-slate-800 bg-[#0b1117] p-1">
-        <button
-          type="button"
-          onClick={() => {
-            if (side !== 'buy') handleFlipSide()
-          }}
-          className={`rounded-lg py-2 text-xs font-semibold transition ${
-            side === 'buy'
-              ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/40'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          Buy {selectedDep.token_symbol}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (side !== 'sell') handleFlipSide()
-          }}
-          className={`rounded-lg py-2 text-xs font-semibold transition ${
-            side === 'sell'
-              ? 'bg-rose-500/20 text-rose-200 ring-1 ring-rose-500/40'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          Sell {selectedDep.token_symbol}
-        </button>
-      </div>
-
       {/* Swap Form: Pay -> Flip -> Receive */}
-      <div className="mt-3 space-y-2">
+      <div className="mt-3 space-y-1.5">
         {/* Input Box */}
-        <div className="rounded-xl border border-slate-800 bg-[#0b1117] p-3.5">
+        <div className="rounded-xl border border-slate-800/90 bg-[#0b1117] p-3">
           <div className="flex items-center justify-between text-[11px] text-slate-400">
             <span>You Pay</span>
             <div className="flex items-center gap-1.5 font-mono">
               {mounted && isConnected && inputBalanceRaw !== null ? (
                 <>
                   <span>
-                    Bal: {formatTokenUnits(inputBalanceRaw, tokenIn.decimals, 4)} {tokenIn.symbol}
+                    {formatTokenUnits(inputBalanceRaw, tokenIn.decimals, 4)} {tokenIn.symbol}
                   </span>
                   <button
                     type="button"
@@ -889,12 +832,12 @@ export function UniswapSwapWidget({
                   </button>
                 </>
               ) : (
-                <span>{activeChainMeta.name}</span>
+                <span className={activeChainMeta.text}>{activeChainMeta.short}</span>
               )}
             </div>
           </div>
 
-          <div className="mt-2 flex items-center justify-between gap-3">
+          <div className="mt-1.5 flex items-center justify-between gap-2.5">
             <input
               type="text"
               inputMode="decimal"
@@ -908,30 +851,21 @@ export function UniswapSwapWidget({
                 }
               }}
               placeholder="0.00"
-              className="w-full min-w-0 bg-transparent font-mono text-2xl font-bold tabular-nums text-white placeholder-slate-600 outline-none"
+              className="w-full min-w-0 bg-transparent font-mono text-xl font-bold tabular-nums text-white placeholder-slate-600 outline-none sm:text-2xl"
             />
 
             {side === 'buy' ? (
-              <div className="relative shrink-0">
-                <select
-                  aria-label="Select pay token"
-                  value={selectedPayToken?.address ?? ''}
-                  onChange={(e) => {
-                    setPayTokenAddr(e.target.value)
-                    setForcedPoolId(null)
-                  }}
-                  className="appearance-none rounded-xl border border-slate-700 bg-slate-900 py-2 pl-3 pr-8 font-mono text-sm font-bold text-white outline-none transition hover:border-slate-600"
-                >
-                  {payTokenOptions.map((opt) => (
-                    <option key={opt.address} value={opt.address}>
-                      {opt.symbol}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              </div>
+              <QuoteTokenPicker
+                ariaLabel="Select pay token"
+                options={payTokenOptions}
+                selected={selectedPayToken}
+                onSelect={(addr) => {
+                  setPayTokenAddr(addr)
+                  setForcedPoolId(null)
+                }}
+              />
             ) : (
-              <div className="shrink-0 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-sm font-bold text-white">
+              <div className="shrink-0 rounded-lg border border-slate-700/90 bg-slate-900 px-2.5 py-1.5 font-mono text-xs font-bold text-white">
                 {selectedDep.token_symbol}
               </div>
             )}
@@ -939,30 +873,34 @@ export function UniswapSwapWidget({
         </div>
 
         {/* Center Flip Button */}
-        <div className="relative flex justify-center -my-3 z-10">
+        <div className="relative z-10 -my-3 flex justify-center">
           <button
             type="button"
             onClick={handleFlipSide}
             aria-label="Flip buy and sell direction"
-            className="rounded-xl border border-slate-700 bg-[#101822] p-2 text-slate-300 shadow-md transition hover:border-emerald-500/50 hover:text-emerald-300"
+            className="rounded-lg border border-slate-700/90 bg-[#101822] p-1.5 text-slate-400 shadow-sm transition hover:border-emerald-500/50 hover:text-emerald-300"
           >
-            <ArrowDownUp className="h-4 w-4" />
+            <ArrowDownUp className="h-3.5 w-3.5" />
           </button>
         </div>
 
         {/* Output Box */}
-        <div className="rounded-xl border border-slate-800 bg-[#0b1117] p-3.5">
+        <div className="rounded-xl border border-slate-800/90 bg-[#0b1117] p-3">
           <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span>You Receive (Estimated)</span>
-            <ChainBadge chainId={selectedDep.chain_id} compact />
+            <span>You Receive</span>
+            {hasNonUnitMultiplier && (
+              <span className="font-mono text-[10px] text-emerald-300/90">
+                {formatMultiplier(selectedDep.ui_multiplier)} mult
+              </span>
+            )}
           </div>
 
-          <div className="mt-2 flex items-center justify-between gap-3">
-            <div className="min-w-0 flex-1 font-mono text-2xl font-bold tabular-nums">
+          <div className="mt-1.5 flex items-center justify-between gap-2.5">
+            <div className="min-w-0 flex-1 font-mono text-xl font-bold tabular-nums sm:text-2xl">
               {quoteQuery.isFetching && !quote ? (
-                <span className="inline-flex items-center gap-2 text-base font-medium text-slate-400">
-                  <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
-                  Quoting Uniswap…
+                <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-400">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                  Quoting…
                 </span>
               ) : quote ? (
                 <span className="text-emerald-300">
@@ -974,26 +912,17 @@ export function UniswapSwapWidget({
             </div>
 
             {side === 'sell' ? (
-              <div className="relative shrink-0">
-                <select
-                  aria-label="Select receive token"
-                  value={selectedPayToken?.address ?? ''}
-                  onChange={(e) => {
-                    setPayTokenAddr(e.target.value)
-                    setForcedPoolId(null)
-                  }}
-                  className="appearance-none rounded-xl border border-slate-700 bg-slate-900 py-2 pl-3 pr-8 font-mono text-sm font-bold text-white outline-none transition hover:border-slate-600"
-                >
-                  {payTokenOptions.map((opt) => (
-                    <option key={opt.address} value={opt.address}>
-                      {opt.symbol}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              </div>
+              <QuoteTokenPicker
+                ariaLabel="Select receive token"
+                options={payTokenOptions}
+                selected={selectedPayToken}
+                onSelect={(addr) => {
+                  setPayTokenAddr(addr)
+                  setForcedPoolId(null)
+                }}
+              />
             ) : (
-              <div className="shrink-0 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-sm font-bold text-white">
+              <div className="shrink-0 rounded-lg border border-slate-700/90 bg-slate-900 px-2.5 py-1.5 font-mono text-xs font-bold text-white">
                 {selectedDep.token_symbol}
               </div>
             )}
@@ -1003,212 +932,202 @@ export function UniswapSwapWidget({
 
       {/* Quote Error */}
       {quoteQuery.isError && amountInRawBigInt && (
-        <div className="mt-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-200">
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-            <div>
-              <div className="font-semibold">No Uniswap Route Found for This Pair</div>
-              <p className="mt-0.5 text-amber-200/85">
-                {quoteQuery.error instanceof Error
-                  ? quoteQuery.error.message
-                  : 'Unable to fetch a live Uniswap quote.'}
-              </p>
-              {uniPoolsForDep.length === 0 && (
-                <p className="mt-1 text-[11px] text-amber-300/80">
-                  Tip: Try switching to a different EVM deployment above or another quote asset (e.g.{' '}
-                  {payTokenOptions.map((p) => p.symbol).join(' / ')}).
-                </p>
-              )}
-            </div>
+        <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <div>
+            <span className="font-semibold">No Uniswap route found.</span>{' '}
+            <span className="text-amber-200/80">
+              {quoteQuery.error instanceof Error
+                ? quoteQuery.error.message
+                : 'Try another venue or quote asset.'}
+            </span>
+            {uniPoolsForDep.length === 0 && (
+              <span className="block mt-0.5 text-[11px] text-amber-300/75">
+                Try {payTokenOptions.map((p) => p.symbol).join(' / ')} or another EVM deployment.
+              </span>
+            )}
           </div>
         </div>
       )}
 
-      {/* Quote Diagnostics Card */}
+      {/* Compact Quote Summary (with collapsible Technical Details) */}
       {quote && (
-        <div className="mt-3 rounded-xl border border-slate-800/90 bg-[#0d141c] p-3.5 text-xs space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
+        <div className="mt-2.5 rounded-xl border border-slate-800/80 bg-[#0d141c] px-3 py-2.5 text-[11px] space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
               {badge && (
-                <span className={`inline-flex rounded-md border px-2 py-0.5 text-[11px] font-semibold ${badge.className}`}>
+                <span className={`inline-flex shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${badge.className}`}>
                   {badge.label}
                 </span>
               )}
-              <span className="text-slate-300">{quote.route_label}</span>
-            </div>
-            {quote.fee_pips !== null && (
-              <span className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
-                Fee {formatFeePips(quote.fee_pips, quote.fee_is_dynamic)}
-              </span>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 border-t border-slate-800/70 pt-2.5 font-mono text-[11px] sm:grid-cols-4">
-            <div>
-              <div className="font-sans text-[10px] text-slate-500">Min Received (Net)</div>
-              <div className="font-semibold text-white tabular-nums">
-                {formatTokenUnits(quote.min_amount_out_raw, tokenOut.decimals, 5)} {tokenOut.symbol}
-              </div>
-            </div>
-            <div>
-              <div className="font-sans text-[10px] text-slate-500">Interface Fee</div>
-              <div className="font-semibold text-sky-200 tabular-nums">
-                {quote.interface_fee.bps > 0 ? (
-                  quote.interface_fee.active ? (
-                    <>
-                      {configuredFeePct}{' '}
-                      <span className="text-[10px] text-slate-400">
-                        ({formatTokenUnits(quote.interface_fee.amount_raw, feeTokenDecimals, 6)}{' '}
-                        {feeTokenSymbol})
-                      </span>
-                    </>
-                  ) : (
-                    <span title="Set SWAP_FEE_RECIPIENT in server .env to activate on-chain fee collection.">
-                      {configuredFeePct} ({quote.interface_fee.bps} bps)
-                    </span>
-                  )
-                ) : (
-                  '0%'
-                )}
-              </div>
-            </div>
-            <div>
-              <div className="font-sans text-[10px] text-slate-500">Implied Execution</div>
-              <div className="font-semibold text-white tabular-nums">
-                {quote.execution_price_usd ? formatPrice(quote.execution_price_usd) : '—'}
-              </div>
-            </div>
-            <div>
-              <div className="font-sans text-[10px] text-slate-500">vs Ref / NAV</div>
-              <div
-                className={`font-semibold tabular-nums ${
-                  quote.price_vs_reference_bps === null
-                    ? 'text-slate-400'
-                    : Math.abs(quote.price_vs_reference_bps) <= 100
-                      ? 'text-emerald-300'
-                      : 'text-amber-300'
-                }`}
-              >
-                {quote.price_vs_reference_bps !== null
-                  ? formatBps(quote.price_vs_reference_bps)
-                  : effectiveRefPrice
-                    ? `Ref ${formatPrice(effectiveRefPrice)}`
-                    : '—'}
-              </div>
-            </div>
-          </div>
-
-          {/* Wide deviation warning */}
-          {quote.price_vs_reference_bps !== null && Math.abs(quote.price_vs_reference_bps) > 200 && (
-            <div className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-              <span>
-                Quoted execution deviates {formatBps(quote.price_vs_reference_bps)} from the latest
-                reference/NAV price ({formatPrice(effectiveRefPrice)}). Verify pool depth before
-                submitting.
-              </span>
-            </div>
-          )}
-
-          {/* Hooks / Router Audit Links */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/70 pt-2 text-[11px] text-slate-400">
-            <div className="flex flex-wrap items-center gap-2">
-              <a
-                href={explorerAddressUrl(targetChainId, quote.universal_router)}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-mono text-sky-300 hover:underline"
-              >
-                Router {shortenAddress(quote.universal_router)}
-                <ExternalLink className="h-3 w-3" />
-              </a>
-              {quote.hooks && (
-                <a
-                  href={explorerAddressUrl(targetChainId, quote.hooks)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 font-mono text-[10px] text-violet-300 hover:underline"
-                >
-                  v4 Hook {shortenAddress(quote.hooks)}
-                  <ExternalLink className="h-2.5 w-2.5" />
-                </a>
-              )}
-              {quote.gas_estimate && (
-                <span className="font-mono text-slate-500">
-                  ~{quote.gas_estimate.toLocaleString()} gas
+              {quote.fee_pips !== null && (
+                <span className="font-mono text-emerald-300">
+                  {formatFeePips(quote.fee_pips, quote.fee_is_dynamic)} LP
                 </span>
               )}
             </div>
-
-            {quote.candidates.length > 1 && (
-              <button
-                type="button"
-                onClick={() => setShowCandidates((v) => !v)}
-                className="text-sky-300 hover:underline"
-              >
-                {showCandidates ? 'Hide' : `Compare ${quote.candidates.length} Uniswap pools`}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setDetailsOpen((v) => !v)}
+              className="inline-flex items-center gap-0.5 text-slate-400 hover:text-slate-200"
+            >
+              Details
+              {detailsOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            </button>
           </div>
 
-          {showCandidates && quote.candidates.length > 1 && (
-            <div className="space-y-1 rounded-lg border border-slate-800 bg-[#0b1117] p-2.5">
-              {quote.candidates.map((c, idx) => (
-                <div
-                  key={`${c.protocol}-${c.route_label}-${idx}`}
-                  className="flex items-center justify-between gap-2 font-mono text-[11px]"
+          <div className="flex items-center justify-between text-slate-400">
+            <span>Execution vs Ref</span>
+            <span className="font-mono tabular-nums text-slate-200">
+              {quote.execution_price_usd ? formatPrice(quote.execution_price_usd) : '—'}
+              {quote.price_vs_reference_bps !== null && (
+                <span
+                  className={`ml-1.5 ${
+                    Math.abs(quote.price_vs_reference_bps) <= 100
+                      ? 'text-emerald-300'
+                      : 'text-amber-300'
+                  }`}
                 >
-                  <span className={idx === 0 ? 'font-semibold text-emerald-300' : 'text-slate-400'}>
-                    {idx === 0 ? '★ ' : ''}
-                    {c.route_label}
+                  ({formatBps(quote.price_vs_reference_bps)})
+                </span>
+              )}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between text-slate-400">
+            <span>Min Received (Net)</span>
+            <span className="font-mono tabular-nums text-white">
+              {formatTokenUnits(quote.min_amount_out_raw, tokenOut.decimals, 5)} {tokenOut.symbol}
+            </span>
+          </div>
+
+          {configuredFeeBps > 0 && (
+            <div
+              className="flex items-center justify-between text-slate-400"
+              title="Transparent StockChain interface fee settled atomically via Uniswap Universal Router; output and min received are net of fees."
+            >
+              <span>Interface Fee</span>
+              <span className="font-mono tabular-nums text-slate-300">
+                {configuredFeePct} ({configuredFeeBps} bps)
+                {quote.interface_fee.active && (
+                  <span className="ml-1 text-slate-500">
+                    · {formatTokenUnits(quote.interface_fee.amount_raw, feeTokenDecimals, 5)} {feeTokenSymbol}
                   </span>
-                  <span className={idx === 0 ? 'font-bold text-white' : 'text-slate-400'}>
-                    {formatTokenUnits(c.amount_out_raw, tokenOut.decimals, 5)} {tokenOut.symbol}
-                  </span>
-                </div>
-              ))}
+                )}
+              </span>
             </div>
           )}
 
-          {quote.fallback_reason && (
-            <div className="flex items-start gap-1.5 text-[11px] text-slate-400">
-              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" />
-              <span>{quote.fallback_reason}</span>
+          {/* Wide deviation warning */}
+          {quote.price_vs_reference_bps !== null && Math.abs(quote.price_vs_reference_bps) > 200 && (
+            <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-amber-200">
+              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-400" />
+              <span>
+                {formatBps(quote.price_vs_reference_bps)} from ref ({formatPrice(effectiveRefPrice)}). Verify pool depth.
+              </span>
+            </div>
+          )}
+
+          {/* Expandable Router / Pools / Hook Details */}
+          {detailsOpen && (
+            <div className="space-y-1.5 border-t border-slate-800/80 pt-2 text-slate-400">
+              <div className="flex items-center justify-between gap-2">
+                <span>Route</span>
+                <span className="truncate font-mono text-slate-300">{quote.route_label}</span>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <a
+                  href={explorerAddressUrl(targetChainId, quote.universal_router)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-mono text-sky-300 hover:underline"
+                >
+                  UniversalRouter {shortenAddress(quote.universal_router)}
+                  <ExternalLink className="h-2.5 w-2.5" />
+                </a>
+                <div className="flex items-center gap-2">
+                  {quote.hooks && (
+                    <a
+                      href={explorerAddressUrl(targetChainId, quote.hooks)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-0.5 font-mono text-violet-300 hover:underline"
+                    >
+                      Hook {shortenAddress(quote.hooks)}
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                  )}
+                  {quote.gas_estimate && (
+                    <span className="font-mono text-slate-500">
+                      ~{quote.gas_estimate.toLocaleString()} gas
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {quote.candidates.length > 1 && (
+                <div className="space-y-1 rounded-lg bg-[#0b1117] p-2">
+                  <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                    Quoted Pools ({quote.candidates.length})
+                  </div>
+                  {quote.candidates.map((c, idx) => (
+                    <div
+                      key={`${c.protocol}-${c.route_label}-${idx}`}
+                      className="flex items-center justify-between gap-2 font-mono text-[10px]"
+                    >
+                      <span className={idx === 0 ? 'font-semibold text-emerald-300' : 'text-slate-400'}>
+                        {idx === 0 ? '★ ' : ''}
+                        {c.route_label}
+                      </span>
+                      <span className={idx === 0 ? 'font-semibold text-white' : 'text-slate-400'}>
+                        {formatTokenUnits(c.amount_out_raw, tokenOut.decimals, 5)} {tokenOut.symbol}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {quote.fallback_reason && (
+                <div className="flex items-start gap-1.5 text-[10px] text-slate-500">
+                  <Info className="mt-0.5 h-3 w-3 shrink-0" />
+                  <span>{quote.fallback_reason}</span>
+                </div>
+              )}
             </div>
           )}
         </div>
       )}
 
       {/* Primary Action Button */}
-      <div className="mt-4">
+      <div className="mt-3">
         {!mounted || !isConnected ? (
           <button
             type="button"
             onClick={openModal}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-emerald-400"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-emerald-400"
           >
             <Wallet className="h-4 w-4" />
-            Connect Wallet to Trade on Uniswap
+            Connect Wallet to Swap
           </button>
         ) : wrongNetwork ? (
           <button
             type="button"
             disabled={isSwitchingChain}
             onClick={handleSwitchToTargetChain}
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-500/45 bg-amber-500/20 px-4 py-3 text-sm font-bold text-amber-100 transition hover:bg-amber-500/30 disabled:opacity-50"
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-500/45 bg-amber-500/20 px-4 py-2.5 text-sm font-bold text-amber-100 transition hover:bg-amber-500/30 disabled:opacity-50"
           >
             {isSwitchingChain ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
               <AlertTriangle className="h-4 w-4 text-amber-300" />
             )}
-            Switch Network to {activeChainMeta.name} ({targetChainId})
+            Switch to {activeChainMeta.short} ({targetChainId})
           </button>
         ) : !amountInRawBigInt ? (
           <button
             type="button"
             disabled
-            className="w-full rounded-xl border border-slate-800 bg-slate-900 px-4 py-3 text-sm font-semibold text-slate-500"
+            className="w-full rounded-xl border border-slate-800 bg-slate-900 px-4 py-2.5 text-sm font-semibold text-slate-500"
           >
             Enter an Amount
           </button>
@@ -1216,7 +1135,7 @@ export function UniswapSwapWidget({
           <button
             type="button"
             disabled
-            className="w-full rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm font-semibold text-rose-300"
+            className="w-full rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm font-semibold text-rose-300"
           >
             Insufficient {tokenIn.symbol} Balance
           </button>
@@ -1224,16 +1143,16 @@ export function UniswapSwapWidget({
           <button
             type="button"
             disabled
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-4 py-3 text-sm font-semibold text-slate-300"
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-4 py-2.5 text-sm font-semibold text-slate-300"
           >
             <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
-            Fetching Best Uniswap Route…
+            Fetching Quote…
           </button>
         ) : !quote ? (
           <button
             type="button"
             disabled
-            className="w-full rounded-xl border border-slate-800 bg-slate-900 px-4 py-3 text-sm font-semibold text-slate-500"
+            className="w-full rounded-xl border border-slate-800 bg-slate-900 px-4 py-2.5 text-sm font-semibold text-slate-500"
           >
             Quote Unavailable
           </button>
@@ -1242,17 +1161,17 @@ export function UniswapSwapWidget({
             type="button"
             disabled={isBusy}
             onClick={handleApprovePermit2}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-sky-400 disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-sky-400 disabled:opacity-60"
           >
             {txPhase === 'approving' ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                {approvalTxHash ? 'Confirming Permit2 Approval…' : 'Approve in Wallet…'}
+                {approvalTxHash ? 'Confirming Approval…' : 'Approve in Wallet…'}
               </>
             ) : (
               <>
                 <ShieldCheck className="h-4 w-4" />
-                Step 1/2: Approve {tokenIn.symbol} for Uniswap Permit2
+                Approve {tokenIn.symbol} for Permit2
               </>
             )}
           </button>
@@ -1261,29 +1180,29 @@ export function UniswapSwapWidget({
             type="button"
             disabled={isBusy}
             onClick={handleExecuteSwap}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
           >
             {txPhase === 'signing_permit' ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                Sign Permit2 Message in Wallet…
+                Sign Permit2 in Wallet…
               </>
             ) : txPhase === 'building_tx' ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                Encoding Universal Router Calldata…
+                Preparing Swap…
               </>
             ) : txPhase === 'swapping' ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                {swapTxHash ? 'Confirming Swap On-Chain…' : 'Confirm Swap in Wallet…'}
+                {swapTxHash ? 'Confirming On-Chain…' : 'Confirm in Wallet…'}
               </>
             ) : (
               <>
                 <Sparkles className="h-4 w-4" />
                 {needsPermit2
-                  ? `Sign Permit2 & Swap ${tokenIn.symbol} → ${tokenOut.symbol}`
-                  : `Swap ${tokenIn.symbol} → ${tokenOut.symbol} on Uniswap`}
+                  ? `Sign & Swap ${tokenIn.symbol} → ${tokenOut.symbol}`
+                  : `Swap ${tokenIn.symbol} → ${tokenOut.symbol}`}
               </>
             )}
           </button>
@@ -1292,17 +1211,17 @@ export function UniswapSwapWidget({
 
       {/* Transaction Status / Error Feedback */}
       {txError && (
-        <div className="mt-3 flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+        <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 p-2.5 text-xs text-rose-200">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
           <span className="break-words">{txError}</span>
         </div>
       )}
 
       {approvalTxHash && txPhase === 'approving' && (
-        <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 p-3 text-xs text-sky-200">
-          <span className="inline-flex items-center gap-2">
+        <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 p-2.5 text-xs text-sky-200">
+          <span className="inline-flex items-center gap-1.5">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            Permit2 approval pending confirmation…
+            Permit2 approval pending…
           </span>
           <a
             href={explorerTxUrl(targetChainId, approvalTxHash)}
@@ -1317,21 +1236,19 @@ export function UniswapSwapWidget({
 
       {swapTxHash && (
         <div
-          className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-xs ${
+          className={`mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border p-2.5 text-xs ${
             txPhase === 'confirmed'
               ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-200'
               : 'border-sky-500/35 bg-sky-500/10 text-sky-200'
           }`}
         >
-          <span className="inline-flex items-center gap-2 font-medium">
+          <span className="inline-flex items-center gap-1.5 font-medium">
             {txPhase === 'confirmed' ? (
-              <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
             ) : (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
             )}
-            {txPhase === 'confirmed'
-              ? `Swap confirmed on ${activeChainMeta.name}!`
-              : 'Swap broadcasted to Universal Router…'}
+            {txPhase === 'confirmed' ? `Confirmed on ${activeChainMeta.short}` : 'Swap submitted…'}
           </span>
           <a
             href={explorerTxUrl(targetChainId, swapTxHash)}
@@ -1339,44 +1256,25 @@ export function UniswapSwapWidget({
             rel="noreferrer"
             className="inline-flex items-center gap-1 font-mono font-semibold underline"
           >
-            View Tx {shortenAddress(swapTxHash)} <ExternalLink className="h-3 w-3" />
+            {shortenAddress(swapTxHash)} <ExternalLink className="h-3 w-3" />
           </a>
         </div>
       )}
 
       {txPhase === 'submitted_order' && orderId && (
-        <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/12 p-3 text-xs text-emerald-200">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+        <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/12 p-2.5 text-xs text-emerald-200">
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
           <span>
-            Gasless UniswapX order submitted! Order ID:{' '}
-            <span className="font-mono font-semibold">{shortenAddress(orderId)}</span>
+            UniswapX order submitted · <span className="font-mono font-semibold">{shortenAddress(orderId)}</span>
           </span>
         </div>
       )}
 
-      {/* Transparent Interface Fee Disclosure */}
-      {configuredFeeBps > 0 && (
-        <div className="mt-3 flex items-start gap-2 rounded-xl border border-slate-800/80 bg-[#0b1117]/70 px-3 py-2 text-[11px] text-slate-400">
-          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
-          <span>
-            A transparent <span className="font-mono font-semibold text-slate-200">{configuredFeePct} ({configuredFeeBps} bps)</span>{' '}
-            StockChain interface fee applies to swaps (settled atomically via Uniswap Universal Router
-            in the quote asset, in addition to Uniswap LP pool fees and network gas). Displayed output
-            and minimum received are net of interface fees.
-          </span>
-        </div>
-      )}
-
-      {/* Issuer / Dividend Compliance Footer */}
+      {/* Subtle compliance notice only for KYC cash-dividend dShares */}
       {selectedDep.dividend_mode === 'cash_stablecoin_kyc' && (
-        <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2 text-[11px] text-amber-200/90">
-          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-          <span>
-            {selectedDep.issuer_name} standard dShares pay cash USD+ dividends only to KYC-linked
-            wallets. Consider wrapped or ERC-8056 auto-reinvesting deployments for permissionless
-            DeFi custody.
-          </span>
-        </div>
+        <p className="mt-2.5 text-[11px] leading-relaxed text-amber-300/80">
+          Note: Standard {shortProviderName(selectedDep.issuer_id)} dShares require a KYC-linked wallet for USD+ cash dividends.
+        </p>
       )}
     </section>
   )

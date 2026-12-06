@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { createFileRoute, Link, notFound } from '@tanstack/react-router'
-import { ExternalLink, Layers, Shield, Zap } from 'lucide-react'
+import { ExternalLink, Layers, Search, Shield, Zap } from 'lucide-react'
 import { ApiHttpError, fetchChainDetail } from '~/lib/api'
 import { formatFeePips, formatMultiplier, formatPct, formatPrice, formatUsd } from '~/lib/format'
 import { buildSeoHead } from '~/lib/seo'
-import { ChainBadge, DividendChip, PairCategoryBadge } from '~/components/chips/Badges'
+import { chainMeta, DividendChip, PairCategoryBadge, shortProviderName } from '~/components/chips/Badges'
+
+const CHAIN_SLUGS = ['base', 'robinhood', 'solana', 'ethereum', 'bsc'] as const
+const PAGE_STEP = 50
 
 export const Route = createFileRoute('/chains/$slug')({
   loader: async ({ params }) => {
@@ -28,40 +31,71 @@ export const Route = createFileRoute('/chains/$slug')({
 
 function ChainDetailPage() {
   const { chain, deployments, top_pools } = Route.useLoaderData()
-  const [tab, setTab] = useState<'tokens' | 'pools'>('tokens')
+  const [tab, setTab] = useState<'tokens' | 'pools' | 'architecture'>('tokens')
   const [onlyLiquid, setOnlyLiquid] = useState(true)
+  const [query, setQuery] = useState('')
+  const [visibleCount, setVisibleCount] = useState(PAGE_STEP)
 
-  const filteredTokens = onlyLiquid
-    ? deployments.filter((d) => d.observed_pool_count > 0 || (d.raw_total_supply ?? 0) > 0)
-    : deployments
+  const m = chainMeta(chain.id)
+
+  const filteredTokens = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return deployments.filter((d) => {
+      if (onlyLiquid && d.observed_pool_count === 0 && (d.raw_total_supply ?? 0) <= 0) {
+        return false
+      }
+      if (!q) return true
+      return (
+        d.ticker.toLowerCase().includes(q) ||
+        d.token_symbol.toLowerCase().includes(q) ||
+        d.token_name.toLowerCase().includes(q) ||
+        d.issuer_name.toLowerCase().includes(q)
+      )
+    })
+  }, [deployments, onlyLiquid, query])
+
+  const filteredPools = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return top_pools
+    return top_pools.filter(
+      (p) =>
+        p.base_token_symbol.toLowerCase().includes(q) ||
+        p.quote_token_symbol.toLowerCase().includes(q) ||
+        p.dex_id.toLowerCase().includes(q),
+    )
+  }, [top_pools, query])
+
+  const visibleTokens = filteredTokens.slice(0, visibleCount)
+  const visiblePools = filteredPools.slice(0, visibleCount)
 
   return (
-    <div className="space-y-6">
-      {/* Chain Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {(
-            [
-              { slug: 'base', label: 'Base (8453)' },
-              { slug: 'robinhood', label: 'Robinhood (4663)' },
-              { slug: 'solana', label: 'Solana' },
-              { slug: 'ethereum', label: 'Ethereum (1)' },
-              { slug: 'bsc', label: 'BNB Chain (56)' },
-            ] as const
-          ).map((c) => (
-            <Link
-              key={c.slug}
-              to="/chains/$slug"
-              params={{ slug: c.slug }}
-              className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-                chain.id === c.slug
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
-                  : 'border-slate-800 bg-[#101822] text-slate-400 hover:text-white'
-              }`}
-            >
-              {c.label}
-            </Link>
-          ))}
+    <div className="space-y-4">
+      {/* Chain Switcher + External Links */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {CHAIN_SLUGS.map((slug) => {
+            const cm = chainMeta(slug)
+            const active = chain.id === slug
+            return (
+              <Link
+                key={slug}
+                to="/chains/$slug"
+                params={{ slug }}
+                onClick={() => {
+                  setQuery('')
+                  setVisibleCount(PAGE_STEP)
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                  active
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                    : 'border-slate-800/80 bg-[#101822] text-slate-400 hover:border-slate-700 hover:text-white'
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${cm.dot}`} />
+                {cm.short}
+              </Link>
+            )
+          })}
         </div>
 
         <div className="flex items-center gap-3 text-xs">
@@ -71,112 +105,129 @@ function ChainDetailPage() {
             rel="noreferrer"
             className="inline-flex items-center gap-1 text-sky-300 hover:underline"
           >
-            Explorer <ExternalLink className="h-3.5 w-3.5" />
+            Explorer <ExternalLink className="h-3 w-3" />
           </a>
           <a
             href={chain.docs_url}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-emerald-300 hover:underline"
+            className="inline-flex items-center gap-1 text-slate-400 hover:text-white hover:underline"
           >
-            Official Docs <ExternalLink className="h-3.5 w-3.5" />
+            Docs <ExternalLink className="h-3 w-3" />
           </a>
         </div>
       </div>
 
-      {/* Hero Stats */}
-      <section className="rounded-2xl border border-slate-800 bg-[#101822] p-5">
-        <div className="flex flex-wrap items-center gap-3">
-          <ChainBadge chainId={chain.id} />
-          <h1 className="text-2xl font-bold text-white">{chain.name}</h1>
-          {chain.evm_chain_id && (
-            <span className="font-mono text-xs text-slate-400">EVM Chain ID {chain.evm_chain_id}</span>
-          )}
-        </div>
+      {/* Compact Chain Summary Strip (no duplicate chain badge + no 4-card wall above the fold) */}
+      <section className="rounded-2xl border border-slate-800/80 bg-[#101822] p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`h-2.5 w-2.5 rounded-full ${m.dot}`} />
+            <h1 className="text-lg font-bold text-white sm:text-xl">{chain.name}</h1>
+            <span className="font-mono text-xs text-slate-400">
+              {chain.canonical_stablecoin_symbol}
+              {chain.evm_chain_id ? ` · Chain ${chain.evm_chain_id}` : ''}
+            </span>
+          </div>
 
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          <Kpi label="All-Pool TVL" value={formatUsd(chain.all_tvl_usd)} />
-          <Kpi
-            label={`${chain.canonical_stablecoin_symbol} Stable TVL`}
-            value={formatUsd(chain.stable_tvl_usd)}
-          />
-          <Kpi label="24h DEX Vol" value={formatUsd(chain.all_volume_24h_usd)} />
-          <Kpi label="Observed Pairs" value={String(chain.unique_pairs)} />
-          <Kpi
-            label="Active / Catalog"
-            value={`${chain.tokens_with_pools} / ${chain.catalog_entries}`}
-          />
-          <Kpi label="Top-5 Vol Share" value={formatPct(chain.top5_volume_share, 1)} />
-        </div>
-
-        {/* Architecture cards */}
-        <div className="mt-5 grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-          <ArchCard icon={Layers} title="Token Standard" body={chain.token_standard_summary} />
-          <ArchCard icon={Zap} title="Sequencing & MEV" body={chain.sequencing_summary} />
-          <ArchCard icon={Shield} title="Governance" body={chain.governance_summary} />
-          <ArchCard icon={ExternalLink} title="Bridging & Settlement" body={chain.bridge_summary} />
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 font-mono text-xs tabular-nums">
+            <StatInline label="TVL" value={formatUsd(chain.all_tvl_usd)} />
+            <StatInline
+              label={`${chain.canonical_stablecoin_symbol} TVL`}
+              value={formatUsd(chain.stable_tvl_usd)}
+            />
+            <StatInline label="24h Vol" value={formatUsd(chain.all_volume_24h_usd)} accent />
+            <StatInline label="Pairs" value={String(chain.unique_pairs)} />
+            <StatInline
+              label="Active"
+              value={`${chain.tokens_with_pools}/${chain.catalog_entries}`}
+            />
+            <StatInline label="Top-5 Vol" value={formatPct(chain.top5_volume_share, 0)} />
+          </div>
         </div>
       </section>
 
-      {/* Tabs: Tokens vs Top Pools */}
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setTab('tokens')}
-              className={`rounded-xl border px-4 py-2 text-xs font-semibold ${
-                tab === 'tokens'
-                  ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
-                  : 'border-slate-800 bg-[#101822] text-slate-400'
-              }`}
-            >
-              Token Deployments ({filteredTokens.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('pools')}
-              className={`rounded-xl border px-4 py-2 text-xs font-semibold ${
-                tab === 'pools'
-                  ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
-                  : 'border-slate-800 bg-[#101822] text-slate-400'
-              }`}
-            >
-              Top Observed Pools ({top_pools.length})
-            </button>
+      {/* Tabbed Directory: Tokens · Top Pools · Architecture */}
+      <section className="overflow-hidden rounded-2xl border border-slate-800/80 bg-[#101822]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 px-4 pt-2">
+          <div className="flex items-center gap-1">
+            {(
+              [
+                { key: 'tokens', label: `Tokens (${filteredTokens.length})` },
+                { key: 'pools', label: `Top Pools (${filteredPools.length})` },
+                { key: 'architecture', label: 'Architecture' },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => {
+                  setTab(t.key)
+                  setVisibleCount(PAGE_STEP)
+                }}
+                className={`border-b-2 px-3 py-2 text-xs font-medium transition ${
+                  tab === t.key
+                    ? 'border-emerald-400 text-white'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
 
-          {tab === 'tokens' && (
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-400">
-              <input
-                type="checkbox"
-                checked={onlyLiquid}
-                onChange={(e) => setOnlyLiquid(e.target.checked)}
-                className="rounded border-slate-700 bg-slate-900"
-              />
-              Hide zero-supply & zero-pool catalog entries
-            </label>
+          {tab !== 'architecture' && (
+            <div className="flex flex-wrap items-center gap-2 pb-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                <input
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value)
+                    setVisibleCount(PAGE_STEP)
+                  }}
+                  placeholder="Filter…"
+                  className="h-7 w-40 rounded-lg border border-slate-800 bg-[#0b1117] pl-7 pr-2.5 text-xs text-white placeholder-slate-500 outline-none focus:border-slate-600"
+                />
+              </div>
+              {tab === 'tokens' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOnlyLiquid((v) => !v)
+                    setVisibleCount(PAGE_STEP)
+                  }}
+                  className={`h-7 rounded-lg border px-2.5 text-[11px] font-medium transition ${
+                    onlyLiquid
+                      ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
+                      : 'border-slate-800 bg-[#0b1117] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Active Only
+                </button>
+              )}
+            </div>
           )}
         </div>
 
-        {tab === 'tokens' ? (
-          <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#101822]">
+        {tab === 'tokens' && (
+          <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-800 bg-[#0d141c] text-[11px] uppercase tracking-wider text-slate-400">
-                  <th className="px-4 py-3">Token</th>
-                  <th className="px-3 py-3">Issuer</th>
-                  <th className="px-3 py-3">Dividends</th>
-                  <th className="px-3 py-3 text-right">Multiplier</th>
-                  <th className="px-3 py-3 text-right">All-Pool TVL</th>
-                  <th className="px-3 py-3 text-right">24h DEX Vol</th>
-                  <th className="px-3 py-3 text-right">Pairs</th>
-                  <th className="px-4 py-3 text-right">Implied MCap</th>
+                <tr className="border-b border-slate-800/70 bg-[#0d141c] text-[11px] uppercase tracking-wider text-slate-400">
+                  <th className="px-4 py-2.5">Token</th>
+                  <th className="px-3 py-2.5">Provider</th>
+                  <th className="px-3 py-2.5">Dividends</th>
+                  <th className="px-3 py-2.5 text-right">Mult</th>
+                  <th className="px-3 py-2.5 text-right">TVL</th>
+                  <th className="px-3 py-2.5 text-right">24h Vol</th>
+                  <th className="px-3 py-2.5 text-right">Pools</th>
+                  <th className="px-4 py-2.5 text-right">MCap</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
-                {filteredTokens.map((d) => (
-                  <tr key={d.id} className="hover:bg-slate-800/30">
+              <tbody className="divide-y divide-slate-800/50">
+                {visibleTokens.map((d) => (
+                  <tr key={d.id} className="hover:bg-slate-800/25">
                     <td className="px-4 py-2.5">
                       <Link
                         to="/stocks/$ticker"
@@ -185,11 +236,13 @@ function ChainDetailPage() {
                       >
                         {d.token_symbol}
                       </Link>
-                      <div className="max-w-[200px] truncate text-[11px] text-slate-400">
+                      <div className="max-w-[180px] truncate text-[11px] text-slate-500">
                         {d.token_name}
                       </div>
                     </td>
-                    <td className="px-3 py-2.5 text-slate-300">{d.issuer_name}</td>
+                    <td className="px-3 py-2.5 text-slate-300">
+                      {shortProviderName(d.issuer_id, d.issuer_name)}
+                    </td>
                     <td className="px-3 py-2.5">
                       <DividendChip mode={d.dividend_mode} label={d.dividend_chip_label} compact />
                     </td>
@@ -212,25 +265,38 @@ function ChainDetailPage() {
                 ))}
               </tbody>
             </table>
+            {filteredTokens.length > visibleTokens.length && (
+              <div className="border-t border-slate-800/60 p-3 text-center">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((n) => n + PAGE_STEP)}
+                  className="rounded-lg border border-slate-800 bg-[#0b1117] px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-700 hover:text-white"
+                >
+                  Show more ({filteredTokens.length - visibleTokens.length} remaining)
+                </button>
+              </div>
+            )}
           </div>
-        ) : (
-          <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#101822]">
+        )}
+
+        {tab === 'pools' && (
+          <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-800 bg-[#0d141c] text-[11px] uppercase tracking-wider text-slate-400">
-                  <th className="px-4 py-3">Pair</th>
-                  <th className="px-3 py-3">Venue</th>
-                  <th className="px-3 py-3">Category</th>
-                  <th className="px-3 py-3 text-right" title="Observed pool fee. Get a quote for execution cost.">Pool Fee</th>
-                  <th className="px-3 py-3 text-right">Spot Price</th>
-                  <th className="px-3 py-3 text-right">TVL</th>
-                  <th className="px-3 py-3 text-right">24h Vol</th>
-                  <th className="px-4 py-3 text-right">Link</th>
+                <tr className="border-b border-slate-800/70 bg-[#0d141c] text-[11px] uppercase tracking-wider text-slate-400">
+                  <th className="px-4 py-2.5">Pair</th>
+                  <th className="px-3 py-2.5">Venue</th>
+                  <th className="px-3 py-2.5">Category</th>
+                  <th className="px-3 py-2.5 text-right">Fee</th>
+                  <th className="px-3 py-2.5 text-right">Spot</th>
+                  <th className="px-3 py-2.5 text-right">TVL</th>
+                  <th className="px-3 py-2.5 text-right">24h Vol</th>
+                  <th className="px-4 py-2.5 text-right">Link</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
-                {top_pools.map((p) => (
-                  <tr key={p.id} className="hover:bg-slate-800/30">
+              <tbody className="divide-y divide-slate-800/50">
+                {visiblePools.map((p) => (
+                  <tr key={p.id} className="hover:bg-slate-800/25">
                     <td className="px-4 py-2.5 font-mono font-bold text-white">
                       {p.base_token_symbol} / {p.quote_token_symbol}
                     </td>
@@ -260,15 +326,39 @@ function ChainDetailPage() {
                         href={p.pair_url}
                         target="_blank"
                         rel="noreferrer"
-                        className="text-sky-300 hover:underline"
+                        className="inline-flex items-center gap-1 text-sky-300 hover:underline"
                       >
-                        DEX Screener
+                        Open <ExternalLink className="h-3 w-3" />
                       </a>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            {filteredPools.length > visiblePools.length && (
+              <div className="border-t border-slate-800/60 p-3 text-center">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((n) => n + PAGE_STEP)}
+                  className="rounded-lg border border-slate-800 bg-[#0b1117] px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-700 hover:text-white"
+                >
+                  Show more ({filteredPools.length - visiblePools.length} remaining)
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === 'architecture' && (
+          <div className="grid divide-y divide-slate-800/60 md:grid-cols-2 md:divide-y-0 md:divide-x">
+            <div className="divide-y divide-slate-800/60">
+              <ArchRow icon={Layers} title="Token Standard" body={chain.token_standard_summary} />
+              <ArchRow icon={Zap} title="Sequencing & MEV" body={chain.sequencing_summary} />
+            </div>
+            <div className="divide-y divide-slate-800/60">
+              <ArchRow icon={Shield} title="Governance" body={chain.governance_summary} />
+              <ArchRow icon={ExternalLink} title="Bridging & Settlement" body={chain.bridge_summary} />
+            </div>
           </div>
         )}
       </section>
@@ -276,16 +366,26 @@ function ChainDetailPage() {
   )
 }
 
-function Kpi({ label, value }: { label: string; value: string }) {
+function StatInline({
+  label,
+  value,
+  accent = false,
+}: {
+  label: string
+  value: string
+  accent?: boolean
+}) {
   return (
-    <div className="rounded-xl border border-slate-800/80 bg-[#0b1117] px-3 py-2.5">
-      <div className="text-[10px] uppercase tracking-wider text-slate-500">{label}</div>
-      <div className="mt-0.5 font-mono text-base font-bold tabular-nums text-white">{value}</div>
+    <div>
+      <span className="font-sans text-[10px] uppercase tracking-wider text-slate-500 mr-1.5">
+        {label}
+      </span>
+      <span className={`font-semibold ${accent ? 'text-emerald-300' : 'text-white'}`}>{value}</span>
     </div>
   )
 }
 
-function ArchCard({
+function ArchRow({
   icon: Icon,
   title,
   body,
@@ -295,12 +395,12 @@ function ArchCard({
   body: string
 }) {
   return (
-    <div className="rounded-xl border border-slate-800/80 bg-[#0b1117] p-3.5">
+    <div className="p-4">
       <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
         <Icon className="h-3.5 w-3.5 text-emerald-400" />
         {title}
       </div>
-      <p className="mt-1.5 text-xs leading-relaxed text-slate-400">{body}</p>
+      <p className="mt-1 text-xs leading-relaxed text-slate-400">{body}</p>
     </div>
   )
 }

@@ -1,12 +1,13 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowUpRight,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   Search,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react'
 import { fetchStockDetail, fetchStocks } from '~/lib/api'
 import { formatPrice, formatUsd, shortenAddress } from '~/lib/format'
@@ -19,19 +20,37 @@ import {
   explorerAddressUrl,
 } from '~/lib/web3'
 import { chainMeta, StockAvatar } from '~/components/chips/Badges'
-import { UniswapSwapWidget } from '~/components/trade/UniswapSwapWidget'
+import {
+  UniswapSwapWidget,
+  type SwapSelectionOverride,
+} from '~/components/trade/UniswapSwapWidget'
 
 interface TradeSearch {
   ticker?: string
+  deploymentId?: number
+  poolId?: string
+  quote?: string
 }
 
 export const Route = createFileRoute('/trade')({
-  validateSearch: (search: Record<string, unknown>): TradeSearch => ({
-    ticker:
-      typeof search.ticker === 'string' && search.ticker.trim()
-        ? search.ticker.trim().toUpperCase()
-        : undefined,
-  }),
+  validateSearch: (search: Record<string, unknown>): TradeSearch => {
+    const depRaw = Number(search.deploymentId)
+    return {
+      ticker:
+        typeof search.ticker === 'string' && search.ticker.trim()
+          ? search.ticker.trim().toUpperCase()
+          : undefined,
+      deploymentId: Number.isInteger(depRaw) && depRaw > 0 ? depRaw : undefined,
+      poolId:
+        typeof search.poolId === 'string' && search.poolId.trim()
+          ? search.poolId.trim()
+          : undefined,
+      quote:
+        typeof search.quote === 'string' && search.quote.trim()
+          ? search.quote.trim()
+          : undefined,
+    }
+  },
   loaderDeps: ({ search }) => ({ ticker: search.ticker }),
   loader: async ({ deps }) => {
     const stocks = await fetchStocks({
@@ -64,9 +83,35 @@ export const Route = createFileRoute('/trade')({
 
 function TradePage() {
   const { stocks: initialStocks, initialTicker, initialDetail } = Route.useLoaderData()
+  const searchParams = Route.useSearch()
   const [selectedTicker, setSelectedTicker] = useState(initialTicker)
   const [search, setSearch] = useState('')
   const [chainFilter, setChainFilter] = useState<string>('')
+  const [contractsOpen, setContractsOpen] = useState(false)
+  const [selectionOverride, setSelectionOverride] = useState<SwapSelectionOverride | null>(() =>
+    searchParams.deploymentId || searchParams.poolId || searchParams.quote
+      ? {
+          deploymentId: searchParams.deploymentId ?? null,
+          poolId: searchParams.poolId ?? null,
+          quoteAddress: searchParams.quote ?? null,
+          side: 'buy',
+        }
+      : null,
+  )
+
+  useEffect(() => {
+    setSelectedTicker(initialTicker)
+    setSelectionOverride(
+      searchParams.deploymentId || searchParams.poolId || searchParams.quote
+        ? {
+            deploymentId: searchParams.deploymentId ?? null,
+            poolId: searchParams.poolId ?? null,
+            quoteAddress: searchParams.quote ?? null,
+            side: 'buy',
+          }
+        : null,
+    )
+  }, [initialTicker, searchParams.deploymentId, searchParams.poolId, searchParams.quote])
 
   const { data: catalogData } = useQuery({
     queryKey: ['trade-catalog', search, chainFilter],
@@ -109,63 +154,48 @@ function TradePage() {
   }, [detail])
 
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div>
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-pink-500/35 bg-pink-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-pink-200">
-            <Sparkles className="h-3 w-3" />
-            Uniswap v4 · v3 · v2 · Trading API
-          </div>
-          <h1 className="mt-2 text-2xl font-bold tracking-tight text-white">
-            Swap Tokenized Stocks On-Chain
-          </h1>
-          <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-            Non-custodial trading routed via official Uniswap Universal Router v2.1.2 &amp; Permit2
-            across Base (8453), Robinhood Chain (4663), Ethereum (1), and BNB Smart Chain (56).
-            Includes a transparent <span className="font-mono text-slate-200">0.01% (1 bps)</span>{' '}
-            interface fee on swaps.
-          </p>
+    <div className="space-y-4">
+      {/* Compact Page Header */}
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+          <h1 className="text-lg font-semibold tracking-tight text-white sm:text-xl">Trade</h1>
+          <span className="text-xs text-slate-500">
+            Non-custodial Uniswap v4/v3/v2 swaps on Base, Robinhood, Ethereum &amp; BSC
+          </span>
         </div>
 
         {detail && (
           <Link
             to="/stocks/$ticker"
             params={{ ticker: detail.underlying.ticker }}
-            className="inline-flex items-center gap-1.5 self-start rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-sky-300 transition hover:border-sky-500/50 hover:text-sky-200 sm:self-auto"
+            className="inline-flex items-center gap-1 text-xs font-medium text-sky-300 transition hover:text-sky-200 hover:underline"
           >
-            Full {detail.underlying.ticker} Liquidity Research
+            {detail.underlying.ticker} Research
             <ArrowUpRight className="h-3.5 w-3.5" />
           </Link>
         )}
       </div>
 
       {/* Main Two-Column Trade Layout */}
-      <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left Column: Searchable EVM Tokenized Stock Selector */}
-        <section className="lg:col-span-5 rounded-2xl border border-slate-800 bg-[#101822] p-4 flex flex-col">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Select EVM Tokenized Stock ({evmCatalog.length})
-            </h2>
-          </div>
-
-          <div className="relative mt-3">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+      <div className="grid items-start gap-5 lg:grid-cols-12">
+        {/* Left Column: Searchable EVM Stock Selector */}
+        <section className="flex flex-col rounded-2xl border border-slate-800/80 bg-[#101822] p-3.5 lg:col-span-5">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search AAPL, NVDA, TSLA, SPY, 0x…"
-              className="w-full rounded-xl border border-slate-800 bg-[#0b1117] py-2 pl-9 pr-3 text-xs text-white placeholder-slate-500 outline-none focus:border-slate-600"
+              placeholder={`Search ${evmCatalog.length} EVM stocks (AAPL, NVDA, 0x…)`}
+              className="w-full rounded-xl border border-slate-800 bg-[#0b1117] py-1.5 pl-8 pr-3 text-xs text-white placeholder-slate-500 outline-none focus:border-slate-600"
             />
           </div>
 
-          {/* EVM Chain Filter Pills */}
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {/* Compact Chain Filter Pills */}
+          <div className="mt-2 flex flex-wrap gap-1">
             <button
               type="button"
               onClick={() => setChainFilter('')}
-              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+              className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
                 chainFilter === ''
                   ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
                   : 'border-slate-800 bg-[#0b1117] text-slate-400 hover:text-white'
@@ -181,7 +211,7 @@ function TradePage() {
                   key={c.id}
                   type="button"
                   onClick={() => setChainFilter(slug)}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
                     chainFilter === slug
                       ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
                       : 'border-slate-800 bg-[#0b1117] text-slate-400 hover:text-white'
@@ -195,7 +225,7 @@ function TradePage() {
           </div>
 
           {/* Scrollable Stock List */}
-          <div className="mt-3 max-h-[540px] flex-1 space-y-1.5 overflow-y-auto pr-1">
+          <div className="mt-2.5 max-h-[500px] flex-1 space-y-1 overflow-y-auto pr-1">
             {evmCatalog.map((item) => {
               const isSelected = item.ticker === selectedTicker
               const evmVenues = item.venues.filter((v) => v.chain_id in CHAIN_SLUG_TO_EVM_ID)
@@ -204,21 +234,24 @@ function TradePage() {
                 <button
                   key={item.ticker}
                   type="button"
-                  onClick={() => setSelectedTicker(item.ticker)}
-                  className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
+                  onClick={() => {
+                    setSelectedTicker(item.ticker)
+                    setSelectionOverride(null)
+                  }}
+                  className={`flex w-full items-center justify-between gap-2.5 rounded-xl border px-2.5 py-2 text-left transition ${
                     isSelected
                       ? 'border-emerald-500/45 bg-emerald-500/12'
-                      : 'border-slate-800/80 bg-[#0b1117] hover:border-slate-700'
+                      : 'border-transparent bg-[#0b1117]/70 hover:border-slate-800 hover:bg-[#0b1117]'
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <StockAvatar ticker={item.ticker} logoUrl={item.logo_url} size="sm" />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-sm font-bold text-white">
+                        <span className="font-mono text-xs font-bold text-white">
                           {item.ticker}
                         </span>
-                        <span className="truncate text-xs text-slate-400">{item.name}</span>
+                        <span className="truncate text-[11px] text-slate-400">{item.name}</span>
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
                         {Array.from(new Set(evmVenues.map((v) => v.chain_id))).map((cid) => (
@@ -234,10 +267,10 @@ function TradePage() {
                     <div className="font-semibold text-white">
                       {formatPrice(item.reference_price_usd)}
                     </div>
-                    <div className="text-[10px] text-slate-400">
+                    <div className="text-[10px] text-slate-500">
                       {topVenue && topVenue.all_tvl_usd > 0
-                        ? `${formatUsd(topVenue.all_tvl_usd)} TVL`
-                        : `${evmVenues.length} venue${evmVenues.length === 1 ? '' : 's'}`}
+                        ? formatUsd(topVenue.all_tvl_usd)
+                        : `${evmVenues.length}v`}
                     </div>
                   </div>
                 </button>
@@ -252,8 +285,8 @@ function TradePage() {
           </div>
         </section>
 
-        {/* Right Column: Live Uniswap Swap Panel + Verified Contracts */}
-        <div className="lg:col-span-7 space-y-4">
+        {/* Right Column: Live Swap Panel + Collapsible Verified Contracts */}
+        <div className="space-y-3 lg:col-span-7">
           {detail ? (
             <UniswapSwapWidget
               ticker={detail.underlying.ticker}
@@ -261,92 +294,102 @@ function TradePage() {
               deployments={detail.deployments}
               pools={detail.pools}
               referencePriceUsd={refPrice}
+              selectionOverride={selectionOverride}
+              onClearForcedPool={() =>
+                setSelectionOverride((prev) => (prev ? { ...prev, poolId: null } : null))
+              }
             />
           ) : (
-            <div className="rounded-2xl border border-slate-800 bg-[#101822] p-8 text-center text-sm text-slate-400">
+            <div className="rounded-2xl border border-slate-800/80 bg-[#101822] p-8 text-center text-xs text-slate-400">
               {detailLoading
-                ? `Loading ${selectedTicker} deployments & Uniswap pools…`
-                : 'Select a tokenized stock on the left to quote and swap on Uniswap.'}
+                ? `Loading ${selectedTicker}…`
+                : 'Select a tokenized stock on the left to quote and swap.'}
             </div>
           )}
 
-          {/* Verified Uniswap Protocol Contracts Card */}
-          <section className="rounded-2xl border border-slate-800 bg-[#101822] p-4 sm:p-5">
-            <div className="flex items-center gap-2 text-emerald-400">
-              <ShieldCheck className="h-4 w-4" />
-              <span className="text-xs font-semibold uppercase tracking-wider">
-                Verified Official Uniswap Protocol Contracts
+          {/* Collapsible Verified Uniswap Protocol Contracts */}
+          <section className="rounded-2xl border border-slate-800/80 bg-[#101822]">
+            <button
+              type="button"
+              onClick={() => setContractsOpen((v) => !v)}
+              className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-xs"
+            >
+              <span className="inline-flex items-center gap-1.5 font-medium text-slate-300">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                Verified Official Uniswap Contracts (Universal Router v2.1.2 · Permit2 · v4)
               </span>
-            </div>
-            <p className="mt-1 text-xs text-slate-400">
-              Every swap executes directly through canonical Uniswap Universal Router v2.1.2,
-              Permit2, V4 PoolManager/Quoter/StateView, and V3 QuoterV2 deployments. A transparent{' '}
-              <span className="font-mono text-slate-200">0.01% (1 bps)</span> interface fee is
-              settled atomically inside Universal Router (using native{' '}
-              <span className="font-mono text-slate-300">TAKE_PORTION</span> /{' '}
-              <span className="font-mono text-slate-300">PAY_PORTION</span> /{' '}
-              <span className="font-mono text-slate-300">PERMIT2_TRANSFER_FROM</span>) with zero
-              custom smart contracts.
-            </p>
-            <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
-              {SUPPORTED_EVM_CHAINS.map((c) => {
-                const slug = EVM_ID_TO_CHAIN_SLUG[c.id]
-                const m = chainMeta(slug)
-                const contracts = UNISWAP_CONTRACTS_BY_CHAIN[c.id]
-                return (
-                  <div
-                    key={c.id}
-                    className="rounded-xl border border-slate-800/80 bg-[#0b1117] p-3 text-xs"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-white">
-                        <span className={`h-2 w-2 rounded-full ${m.dot}`} />
-                        {m.name}
-                      </span>
-                      <span className="font-mono text-[10px] text-slate-500">Chain {c.id}</span>
-                    </div>
-                    <div className="mt-2 space-y-1 font-mono text-[11px] text-slate-400">
-                      <div className="flex items-center justify-between gap-2">
-                        <span>UniversalRouter</span>
-                        <a
-                          href={explorerAddressUrl(c.id, contracts.universalRouter)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-sky-300 hover:underline"
-                        >
-                          {shortenAddress(contracts.universalRouter)}
-                          <ExternalLink className="h-2.5 w-2.5" />
-                        </a>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span>V4 PoolManager</span>
-                        <a
-                          href={explorerAddressUrl(c.id, contracts.v4PoolManager)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-sky-300 hover:underline"
-                        >
-                          {shortenAddress(contracts.v4PoolManager)}
-                          <ExternalLink className="h-2.5 w-2.5" />
-                        </a>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span>V4 Quoter</span>
-                        <a
-                          href={explorerAddressUrl(c.id, contracts.v4Quoter)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-sky-300 hover:underline"
-                        >
-                          {shortenAddress(contracts.v4Quoter)}
-                          <ExternalLink className="h-2.5 w-2.5" />
-                        </a>
-                      </div>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
+              {contractsOpen ? (
+                <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              )}
+            </button>
+
+            {contractsOpen && (
+              <div className="border-t border-slate-800/70 px-4 pb-3.5 pt-2.5 overflow-x-auto">
+                <table className="w-full text-left text-[11px]">
+                  <thead>
+                    <tr className="text-[10px] uppercase tracking-wider text-slate-500">
+                      <th className="py-1.5 pr-3">Chain</th>
+                      <th className="px-2 py-1.5">UniversalRouter</th>
+                      <th className="px-2 py-1.5">V4 PoolManager</th>
+                      <th className="pl-2 py-1.5">V4 Quoter</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/50 font-mono">
+                    {SUPPORTED_EVM_CHAINS.map((c) => {
+                      const slug = EVM_ID_TO_CHAIN_SLUG[c.id]
+                      const m = chainMeta(slug)
+                      const contracts = UNISWAP_CONTRACTS_BY_CHAIN[c.id]
+                      return (
+                        <tr key={c.id}>
+                          <td className="py-2 pr-3 font-sans">
+                            <span className="inline-flex items-center gap-1.5 font-medium text-white">
+                              <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
+                              {m.short}
+                              <span className="font-mono text-[10px] text-slate-500">{c.id}</span>
+                            </span>
+                          </td>
+                          <td className="px-2 py-2">
+                            <a
+                              href={explorerAddressUrl(c.id, contracts.universalRouter)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-sky-300 hover:underline"
+                            >
+                              {shortenAddress(contracts.universalRouter)}
+                              <ExternalLink className="h-2.5 w-2.5" />
+                            </a>
+                          </td>
+                          <td className="px-2 py-2">
+                            <a
+                              href={explorerAddressUrl(c.id, contracts.v4PoolManager)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-sky-300 hover:underline"
+                            >
+                              {shortenAddress(contracts.v4PoolManager)}
+                              <ExternalLink className="h-2.5 w-2.5" />
+                            </a>
+                          </td>
+                          <td className="pl-2 py-2">
+                            <a
+                              href={explorerAddressUrl(c.id, contracts.v4Quoter)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-sky-300 hover:underline"
+                            >
+                              {shortenAddress(contracts.v4Quoter)}
+                              <ExternalLink className="h-2.5 w-2.5" />
+                            </a>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
         </div>
       </div>

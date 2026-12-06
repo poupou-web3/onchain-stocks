@@ -17,6 +17,24 @@ export function issuerName(id: string, fallback?: string): string {
   return SHORT[id] ?? fallback ?? id
 }
 
+/**
+ * Official logo files, taken from each issuer's own website and stored in public/issuers/.
+ * An issuer without an entry shows a monogram instead.
+ */
+const LOGOS: Record<string, string> = {
+  robinhood: '/issuers/robinhood.png',
+  xstocks: '/issuers/xstocks.svg',
+  ondo: '/issuers/ondo.svg',
+  backpack: '/issuers/backpack.svg',
+  coinbase: '/issuers/coinbase.png',
+  dinari: '/issuers/dinari.png',
+  sodax: '/issuers/sodax.png',
+}
+
+export function issuerLogo(id: string): string | undefined {
+  return LOGOS[id]
+}
+
 export function issuerRank(id: string): number {
   const i = ISSUER_ORDER.indexOf(id)
   return i === -1 ? ISSUER_ORDER.length : i

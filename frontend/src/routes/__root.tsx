@@ -43,8 +43,11 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       { rel: 'stylesheet', href: FONTS },
       { rel: 'stylesheet', href: appCss },
       { rel: 'manifest', href: '/manifest.webmanifest' },
-      { rel: 'icon', href: '/icons/icon.svg', type: 'image/svg+xml' },
-      { rel: 'apple-touch-icon', href: '/icons/icon.svg' },
+      // New URLs for the picked "drop counter" mark, so no browser or service-worker cache serves the old icon.
+      { rel: 'icon', href: '/favicon.ico', sizes: '48x48' },
+      { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },
+      { rel: 'icon', href: '/icons/favicon-32.png', type: 'image/png', sizes: '32x32' },
+      { rel: 'apple-touch-icon', href: '/icons/apple-touch-icon.png', sizes: '180x180' },
       { rel: 'alternate', type: 'text/plain', href: '/llms.txt', title: 'llms.txt' },
     ],
     scripts: siteJsonLd().map((schema) => ({

@@ -1,9 +1,22 @@
-const CACHE_NAME = 'stockchain-shell-v2'
-const SHELL_ASSETS = ['/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-maskable.svg']
+const CACHE_NAME = 'stockchain-shell-v3'
+const SHELL_ASSETS = [
+  '/manifest.webmanifest',
+  '/favicon.svg',
+  '/favicon.ico',
+  '/icons/favicon-32.png',
+  '/icons/apple-touch-icon.png',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/icon-maskable-512.png',
+]
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).then(() => self.skipWaiting()),
+    caches
+      .open(CACHE_NAME)
+      // cache: 'reload' skips the HTTP cache, so a new version never stores a stale icon.
+      .then((cache) => cache.addAll(SHELL_ASSETS.map((url) => new Request(url, { cache: 'reload' }))))
+      .then(() => self.skipWaiting()),
   )
 })
 

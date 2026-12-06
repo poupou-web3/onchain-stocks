@@ -1,6 +1,6 @@
 use crate::handlers::ApiError;
 use crate::state::AppState;
-use crate::x402::HEDERA_MAINNET_USDC_ID;
+use crate::x402::{HEDERA_MAINNET_USDC_ID, HEDERA_TESTNET_USDC_ID, is_valid_hedera_entity_id};
 use axum::Json;
 use axum::extract::State;
 use base64::Engine;
@@ -46,13 +46,11 @@ impl HederaLedgerConfig {
 
         let agent_account_id = std::env::var("HEDERA_AGENT_ACCOUNT_ID")
             .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+            .and_then(|s| is_valid_hedera_entity_id(&s));
 
         let ledger_topic_id = std::env::var("HEDERA_LEDGER_TOPIC_ID")
             .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+            .and_then(|s| is_valid_hedera_entity_id(&s));
 
         Self {
             network,
@@ -101,11 +99,13 @@ pub struct HcsLedgerMessage {
     pub kind: String,
     pub amount_usd: Option<f64>,
     pub rail: Option<String>,
+    pub network: Option<String>,
     pub route: Option<String>,
     pub category: Option<String>,
     pub payer: Option<String>,
     pub is_counterparty: Option<bool>,
     pub tx_hash: Option<String>,
+    pub explorer_url: Option<String>,
     pub hashscan_tx_url: Option<String>,
     pub memo: Option<String>,
     pub raw_json: Value,
@@ -176,13 +176,18 @@ impl HederaLedgerClient {
             .and_then(Value::as_str)
             .map(str::to_string);
 
+        let expected_usdc_id = if self.config.network == "mainnet" {
+            HEDERA_MAINNET_USDC_ID
+        } else {
+            HEDERA_TESTNET_USDC_ID
+        };
         let usdc_balance = val
             .pointer("/balance/tokens")
             .and_then(Value::as_array)
             .and_then(|tokens| {
                 tokens.iter().find_map(|t| {
                     let tid = t.get("token_id").and_then(Value::as_str)?;
-                    if tid == HEDERA_MAINNET_USDC_ID {
+                    if tid == expected_usdc_id {
                         let raw = t.get("balance").and_then(Value::as_u64)?;
                         Some(raw as f64 / 1_000_000.0)
                     } else {
@@ -249,12 +254,37 @@ impl HederaLedgerClient {
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
                 .unwrap_or_else(|| json!({ "raw": raw_b64 }));
 
+            let rail = decoded
+                .get("rail")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let network = decoded
+                .get("network")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             let tx_hash = decoded
                 .get("tx_hash")
                 .or_else(|| decoded.get("txHash"))
                 .and_then(Value::as_str)
                 .map(str::to_string);
-            let hashscan_tx_url = tx_hash.as_deref().map(|tx| cfg.hashscan_tx_url(tx));
+            let is_evm_tx = network
+                .as_deref()
+                .is_some_and(|n| n.starts_with("eip155:"))
+                || rail.as_deref().is_some_and(|r| r.eq_ignore_ascii_case("base"));
+            let explorer_url = tx_hash.as_deref().and_then(|tx| {
+                if let Some(net) = network.as_deref() {
+                    Self::tx_explorer_url_for_config(cfg, net, tx)
+                } else if rail.as_deref().is_some_and(|r| r.eq_ignore_ascii_case("base")) {
+                    Some(format!("https://basescan.org/tx/{tx}"))
+                } else {
+                    Some(cfg.hashscan_tx_url(tx))
+                }
+            });
+            let hashscan_tx_url = if is_evm_tx {
+                None
+            } else {
+                tx_hash.as_deref().map(|tx| cfg.hashscan_tx_url(tx))
+            };
 
             out.push(HcsLedgerMessage {
                 sequence_number: seq,
@@ -264,11 +294,12 @@ impl HederaLedgerClient {
                     .and_then(Value::as_str)
                     .unwrap_or("event")
                     .to_string(),
-                amount_usd: decoded.get("amount_usd").and_then(Value::as_f64),
-                rail: decoded
-                    .get("rail")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
+                amount_usd: decoded
+                    .get("amount_usd")
+                    .and_then(Value::as_f64)
+                    .filter(|v| v.is_finite() && *v >= 0.0),
+                rail,
+                network,
                 route: decoded
                     .get("route")
                     .and_then(Value::as_str)
@@ -283,6 +314,7 @@ impl HederaLedgerClient {
                     .map(str::to_string),
                 is_counterparty: decoded.get("is_counterparty").and_then(Value::as_bool),
                 tx_hash,
+                explorer_url,
                 hashscan_tx_url,
                 memo: decoded
                     .get("memo")
@@ -294,9 +326,13 @@ impl HederaLedgerClient {
         out
     }
 
-    pub fn tx_explorer_url(&self, network: &str, tx_hash: &str) -> Option<String> {
+    pub fn tx_explorer_url_for_config(
+        cfg: &HederaLedgerConfig,
+        network: &str,
+        tx_hash: &str,
+    ) -> Option<String> {
         if network.starts_with("hedera") {
-            Some(self.config.hashscan_tx_url(tx_hash))
+            Some(cfg.hashscan_tx_url(tx_hash))
         } else if network == "eip155:8453" {
             Some(format!("https://basescan.org/tx/{tx_hash}"))
         } else if network == "eip155:84532" {
@@ -304,6 +340,10 @@ impl HederaLedgerClient {
         } else {
             None
         }
+    }
+
+    pub fn tx_explorer_url(&self, network: &str, tx_hash: &str) -> Option<String> {
+        Self::tx_explorer_url_for_config(&self.config, network, tx_hash)
     }
 }
 
@@ -405,7 +445,7 @@ pub async fn get_hedera_ledger(
         }
     );
 
-    let (mut counterparty_rev, mut internal_rev, counterparty_calls) = db_totals
+    let (mut counterparty_rev, mut internal_rev, mut counterparty_calls) = db_totals
         .0
         .map(|r| {
             (
@@ -416,7 +456,7 @@ pub async fn get_hedera_ledger(
         })
         .unwrap_or((0.0, 0.0, 0));
 
-    let (mut total_costs, cost_events) = db_totals
+    let (mut total_costs, mut cost_events) = db_totals
         .1
         .map(|r| {
             (
@@ -427,17 +467,22 @@ pub async fn get_hedera_ledger(
         .unwrap_or((0.0, 0));
 
     // If DB has no rows yet, aggregate directly from live HCS messages so mirror-node-only deployments still reflect books.
-    if counterparty_rev == 0.0 && total_costs == 0.0 && !hcs_messages.is_empty() {
+    if counterparty_calls == 0 && cost_events == 0 && internal_rev == 0.0 && !hcs_messages.is_empty() {
         for m in &hcs_messages {
-            let amt = m.amount_usd.unwrap_or(0.0);
+            let amt = m
+                .amount_usd
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(0.0);
             if m.kind == "revenue" {
-                if m.is_counterparty.unwrap_or(true) {
+                if m.is_counterparty.unwrap_or(false) {
                     counterparty_rev += amt;
+                    counterparty_calls += 1;
                 } else {
                     internal_rev += amt;
                 }
             } else if m.kind == "cost" {
                 total_costs += amt;
+                cost_events += 1;
             }
         }
     }
@@ -565,8 +610,27 @@ mod tests {
             .to_string(),
         );
 
+        let base_rev_payload = BASE64_STANDARD.encode(
+            json!({
+                "kind": "revenue",
+                "amount_usd": 0.005,
+                "rail": "base",
+                "network": "eip155:8453",
+                "route": "/api/v1/agent/alpha/dislocations",
+                "payer": "0x9999999999999999999999999999999999999999",
+                "is_counterparty": true,
+                "tx_hash": "0xdeadbeef"
+            })
+            .to_string(),
+        );
+
         let mirror_body = json!({
             "messages": [
+                {
+                    "sequence_number": 3,
+                    "consensus_timestamp": "1735689610.000000000",
+                    "message": base_rev_payload
+                },
                 {
                     "sequence_number": 2,
                     "consensus_timestamp": "1735689605.000000000",
@@ -581,11 +645,21 @@ mod tests {
         });
 
         let parsed = HederaLedgerClient::parse_mirror_messages(&mirror_body, &cfg);
-        assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed[0].kind, "cost");
-        assert_eq!(parsed[1].kind, "revenue");
+        assert_eq!(parsed.len(), 3);
+        // Base EVM payment must point to BaseScan (NOT HashScan!)
         assert_eq!(
-            parsed[1].hashscan_tx_url.as_deref(),
+            parsed[0].explorer_url.as_deref(),
+            Some("https://basescan.org/tx/0xdeadbeef")
+        );
+        assert_eq!(parsed[0].hashscan_tx_url, None);
+        assert_eq!(parsed[1].kind, "cost");
+        assert_eq!(parsed[2].kind, "revenue");
+        assert_eq!(
+            parsed[2].hashscan_tx_url.as_deref(),
+            Some("https://hashscan.io/testnet/transaction/0.0.55555-1735689600-000000000")
+        );
+        assert_eq!(
+            parsed[2].explorer_url.as_deref(),
             Some("https://hashscan.io/testnet/transaction/0.0.55555-1735689600-000000000")
         );
 

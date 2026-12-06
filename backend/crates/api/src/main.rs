@@ -71,11 +71,15 @@ async fn main() -> anyhow::Result<()> {
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "http://localhost:3000".to_string());
+    let trust_proxy = std::env::var("TRUST_PROXY")
+        .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+        .unwrap_or(false);
     let x402_config = X402Config::from_env(swap_fee.recipient);
     info!(
         x402_mode = x402_config.mode.as_str(),
         base_rail = x402_config.base_rail.is_some(),
         hedera_rail = x402_config.hedera_rail.is_some(),
+        trust_proxy,
         "x402 agent payment middleware initialized"
     );
     let x402 = X402Service::new(x402_config);
@@ -92,6 +96,7 @@ async fn main() -> anyhow::Result<()> {
         admin_token,
         rpc_health: Arc::new(Mutex::new(None)),
         site_url,
+        trust_proxy,
         x402,
         hedera_ledger,
         rate_limiter: RateLimiter::new(),
@@ -268,7 +273,11 @@ async fn main() -> anyhow::Result<()> {
     let addr: SocketAddr = format!("{host}:{port}").parse()?;
     info!(%addr, "Tokenized Stocks Rust API listening");
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
 
     Ok(())
 }

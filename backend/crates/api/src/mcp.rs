@@ -7,14 +7,15 @@ use crate::handlers::{ApiError, StockDetailQuery, get_stock_detail};
 use crate::repo;
 use crate::state::AppState;
 use axum::Json;
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::http::{Extensions, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::{DecisionQuery, IssuerRecord, TokenDeploymentView, evaluate_routes};
 use rpc::all_uniswap_chain_configs;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
@@ -265,14 +266,26 @@ fn mcp_prompts_manifest() -> Vec<Value> {
     ]
 }
 
-fn client_rate_key(headers: &HeaderMap, bucket: &str) -> String {
-    let ip = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(',').next())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("local");
+fn client_rate_key(
+    headers: &HeaderMap,
+    peer_ip: Option<IpAddr>,
+    trust_proxy: bool,
+    bucket: &str,
+) -> String {
+    let forwarded_ip = if trust_proxy {
+        headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(',').rev().map(str::trim).find(|part| !part.is_empty()))
+            .and_then(|part| part.parse::<IpAddr>().ok())
+            .map(|ip| ip.to_string())
+    } else {
+        None
+    };
+
+    let ip = forwarded_ip
+        .or_else(|| peer_ip.map(|ip| ip.to_string()))
+        .unwrap_or_else(|| "unknown".to_string());
     format!("mcp:{bucket}:{ip}")
 }
 
@@ -299,6 +312,7 @@ pub async fn mcp_delete_session() -> StatusCode {
 /// POST /mcp — Stateless MCP Streamable HTTP JSON-RPC 2.0 endpoint.
 pub async fn mcp_post_handler(
     State(state): State<AppState>,
+    extensions: Extensions,
     headers: HeaderMap,
     Json(req): Json<JsonRpcRequest>,
 ) -> Response {
@@ -306,12 +320,19 @@ pub async fn mcp_post_handler(
         return rpc_error(req.id, -32600, "jsonrpc must be '2.0'");
     }
 
+    let peer_ip = extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(addr)| addr.ip());
     if !state
         .rate_limiter
-        .allow(&client_rate_key(&headers, "all"), 60, Duration::from_secs(60))
+        .allow(
+            &client_rate_key(&headers, peer_ip, state.trust_proxy, "all"),
+            60,
+            Duration::from_secs(60),
+        )
         .await
     {
-        return (
+        let mut resp = (
             StatusCode::TOO_MANY_REQUESTS,
             Json(json!({
                 "jsonrpc": "2.0",
@@ -323,6 +344,20 @@ pub async fn mcp_post_handler(
             })),
         )
             .into_response();
+        resp.headers_mut().insert(
+            HeaderName::from_static("mcp-protocol-version"),
+            HeaderValue::from_static(MCP_PROTOCOL_VERSION),
+        );
+        resp.headers_mut().insert(
+            HeaderName::from_static("retry-after"),
+            HeaderValue::from_static("60"),
+        );
+        return resp;
+    }
+
+    // Per MCP Streamable HTTP spec, JSON-RPC notifications (no `id`) receive 202 Accepted.
+    if req.id.is_none() && req.method.starts_with("notifications/") {
+        return StatusCode::ACCEPTED.into_response();
     }
 
     match req.method.as_str() {
@@ -353,7 +388,7 @@ pub async fn mcp_post_handler(
         "prompts/list" => rpc_result(req.id, json!({ "prompts": mcp_prompts_manifest() })),
         "prompts/get" => handle_prompt_get(req.id, req.params, &state.site_url),
         "resources/read" => handle_resource_read(req.id, req.params, &state).await,
-        "tools/call" => handle_tool_call(req.id, req.params, &state, &headers).await,
+        "tools/call" => handle_tool_call(req.id, req.params, &state, &headers, peer_ip).await,
         other => rpc_error(req.id, -32601, format!("Method '{other}' not found")),
     }
 }
@@ -458,11 +493,17 @@ async fn handle_resource_read(id: Option<Value>, params: Option<Value>, state: &
     let body = match uri {
         "stockchain://chains" => match repo::list_chains(&state.pool, false).await {
             Ok(chains) => json!({ "chains": chains }),
-            Err(err) => return rpc_error(id, -32603, err.to_string()),
+            Err(err) => {
+                tracing::error!(%err, uri, "MCP resource read failed");
+                return rpc_error(id, -32603, "Internal server error");
+            }
         },
         "stockchain://issuers" => match repo::list_issuers(&state.pool).await {
             Ok(issuers) => json!({ "issuers": issuers }),
-            Err(err) => return rpc_error(id, -32603, err.to_string()),
+            Err(err) => {
+                tracing::error!(%err, uri, "MCP resource read failed");
+                return rpc_error(id, -32603, "Internal server error");
+            }
         },
         "stockchain://x402/catalog" => state.x402.catalog_json(&state.site_url).await,
         "stockchain://hedera/ledger" => {
@@ -492,6 +533,7 @@ async fn handle_tool_call(
     params: Option<Value>,
     state: &AppState,
     headers: &HeaderMap,
+    peer_ip: Option<IpAddr>,
 ) -> Response {
     let Some(params) = params else {
         return rpc_error(id, -32602, "Missing params");
@@ -504,7 +546,7 @@ async fn handle_tool_call(
         && !state
             .rate_limiter
             .allow(
-                &client_rate_key(headers, "rpc_tool"),
+                &client_rate_key(headers, peer_ip, state.trust_proxy, "rpc_tool"),
                 15,
                 Duration::from_secs(60),
             )
@@ -776,6 +818,8 @@ async fn handle_tool_call(
                 repo::list_issuers(&state.pool),
             ) {
                 Ok((chains, issuers)) => {
+                    let chain_count = chains.len();
+                    let issuer_count = issuers.len();
                     let x402 = state.x402.catalog_json(&state.site_url).await;
                     let data = json!({
                         "chains": chains,
@@ -790,13 +834,16 @@ async fn handle_tool_call(
                     });
                     tool_ok(
                         format!(
-                            "StockChain directory: 10 active chains, 7 issuers, official Uniswap v2.1.2 contracts, and x402 endpoints ({}/agents).",
+                            "StockChain directory: {chain_count} active chains, {issuer_count} issuers, official Uniswap v2.1.2 contracts, and x402 endpoints ({}/agents).",
                             state.site_url
                         ),
                         data,
                     )
                 }
-                Err(err) => tool_err(err.to_string()),
+                Err(err) => {
+                    tracing::error!(%err, "MCP list_supported_chains_and_issuers failed");
+                    tool_err("Internal server error")
+                }
             }
         }
         other => return rpc_error(id, -32602, format!("Unknown tool '{other}'")),
@@ -869,5 +916,26 @@ mod tests {
         assert!(names.contains(&"list_supported_chains_and_issuers"));
         assert_eq!(mcp_resources_manifest().len(), 4);
         assert_eq!(mcp_prompts_manifest().len(), 3);
+    }
+
+    #[test]
+    fn rate_limit_key_ignores_untrusted_xff_and_uses_rightmost_hop_when_trusted() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HeaderName::from_static("x-forwarded-for"),
+            HeaderValue::from_static("1.2.3.4, 203.0.113.55"),
+        );
+        let peer: IpAddr = "127.0.0.1".parse().unwrap();
+
+        // Untrusted proxy: MUST ignore client-spoofed x-forwarded-for
+        assert_eq!(
+            client_rate_key(&headers, Some(peer), false, "all"),
+            "mcp:all:127.0.0.1"
+        );
+        // Trusted proxy: MUST use rightmost proxy-appended IP, not spoofable leftmost IP
+        assert_eq!(
+            client_rate_key(&headers, Some(peer), true, "all"),
+            "mcp:all:203.0.113.55"
+        );
     }
 }

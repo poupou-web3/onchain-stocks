@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -23,7 +23,11 @@ import {
   type ChallengeInspectResult,
 } from '~/lib/agentApi'
 import { shortenAddress } from '~/lib/format'
-import { buildSeoHead, getSiteUrl } from '~/lib/seo'
+import { buildSeoHead } from '~/lib/seo'
+
+const SSR_SAFE_DEFAULT_ORIGIN = (
+  (import.meta.env.VITE_SITE_URL as string | undefined) || 'http://localhost:3000'
+).replace(/\/$/, '')
 
 type AgentTab = 'connectors' | 'x402' | 'ledger'
 type ClientId = 'claude-code' | 'codex' | 'claude-web' | 'cursor-vscode' | 'chatgpt'
@@ -87,33 +91,42 @@ const SAMPLE_PROMPTS = [
 ]
 
 export function AgentsHubPage() {
-  const [origin, setOrigin] = useState(() => getSiteUrl())
+  // Deterministic SSR-safe default avoids React hydration mismatch; updated to window.location.origin after mount.
+  const [origin, setOrigin] = useState(SSR_SAFE_DEFAULT_ORIGIN)
   const [activeTab, setActiveTab] = useState<AgentTab>('connectors')
   const [clientTab, setClientTab] = useState<ClientId>('claude-code')
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [inspecting, setInspecting] = useState(false)
   const [inspectResult, setInspectResult] = useState<ChallengeInspectResult | null>(null)
   const [inspectError, setInspectError] = useState<string | null>(null)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
       setOrigin(window.location.origin)
     }
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    }
   }, [])
 
-  const { data: x402Catalog } = useQuery({
+  const { data: x402Catalog, isError: x402Error } = useQuery({
     queryKey: ['x402-catalog'],
     queryFn: fetchX402Catalog,
     staleTime: 60_000,
   })
 
-  const { data: mcpTools = [] } = useQuery({
+  const {
+    data: mcpTools = [],
+    isLoading: mcpLoading,
+    isError: mcpError,
+  } = useQuery({
     queryKey: ['mcp-tools'],
     queryFn: fetchMcpTools,
     staleTime: 300_000,
   })
 
-  const { data: hederaLedger } = useQuery({
+  const { data: hederaLedger, isError: ledgerError } = useQuery({
     queryKey: ['hedera-ledger'],
     queryFn: fetchHederaLedger,
     staleTime: 30_000,
@@ -122,10 +135,16 @@ export function AgentsHubPage() {
   const snippets = buildConnectorSnippets(origin)
   const activeSnippet = snippets[clientTab]
 
-  const copyText = (id: string, value: string) => {
-    navigator.clipboard?.writeText(value)
-    setCopiedId(id)
-    setTimeout(() => setCopiedId(null), 1500)
+  const copyText = async (id: string, value: string) => {
+    try {
+      if (!navigator.clipboard?.writeText) return
+      await navigator.clipboard.writeText(value)
+      setCopiedId(id)
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => setCopiedId(null), 1500)
+    } catch {
+      // Clipboard API unavailable or permission denied (e.g. non-HTTPS origin)
+    }
   }
 
   const runChallengeInspector = async () => {
@@ -327,9 +346,17 @@ export function AgentsHubPage() {
                   </p>
                 </div>
               ))}
-              {mcpTools.length === 0 && (
+              {mcpTools.length === 0 && mcpError && (
+                <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-4 text-xs text-rose-200">
+                  Unable to reach <code className="font-mono">/mcp</code> right now. Verify the API
+                  server is running or retry shortly.
+                </div>
+              )}
+              {mcpTools.length === 0 && !mcpError && (
                 <div className="rounded-xl border border-dashed border-slate-800 p-4 text-xs text-slate-400">
-                  Loading live tool manifest from <code className="font-mono">/mcp</code>…
+                  {mcpLoading
+                    ? 'Loading live tool manifest from /mcp…'
+                    : 'No MCP tools returned.'}
                 </div>
               )}
             </div>
@@ -378,6 +405,12 @@ export function AgentsHubPage() {
                 Inspect Live 402 Challenge
               </button>
             </div>
+
+            {x402Error && (
+              <div className="mt-3 rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200">
+                Unable to load <code className="font-mono">/.well-known/x402.json</code> right now.
+              </div>
+            )}
 
             {/* Active Payment Rails */}
             {x402Catalog && (
@@ -572,6 +605,12 @@ export function AgentsHubPage() {
               </div>
             </div>
 
+            {ledgerError && (
+              <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200">
+                Unable to load <code className="font-mono">/api/v1/hedera/ledger</code> right now.
+              </div>
+            )}
+
             {/* P&L KPI Cards */}
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               <div className="rounded-xl border border-slate-800 bg-[#0b1117] p-3">
@@ -639,9 +678,12 @@ export function AgentsHubPage() {
               </h3>
               {hederaLedger && hederaLedger.hcs_messages.length > 0 ? (
                 <div className="divide-y divide-slate-800/60 rounded-xl border border-slate-800 bg-[#0b1117]">
-                  {hederaLedger.hcs_messages.slice(0, 10).map((msg) => (
+                  {hederaLedger.hcs_messages.slice(0, 10).map((msg) => {
+                    const txUrl = msg.explorer_url || msg.hashscan_tx_url
+                    const txLabel = txUrl?.includes('basescan.org') ? 'BaseScan' : 'HashScan'
+                    return (
                     <div
-                      key={msg.sequence_number}
+                      key={`${msg.sequence_number}-${msg.consensus_timestamp}`}
                       className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
                     >
                       <div className="flex items-center gap-2">
@@ -665,19 +707,20 @@ export function AgentsHubPage() {
                         {msg.amount_usd !== null && (
                           <span className="text-white">${msg.amount_usd.toFixed(4)}</span>
                         )}
-                        {msg.hashscan_tx_url && (
+                        {txUrl && (
                           <a
-                            href={msg.hashscan_tx_url}
+                            href={txUrl}
                             target="_blank"
                             rel="noreferrer"
                             className="inline-flex items-center gap-0.5 text-sky-300 hover:underline"
                           >
-                            HashScan <ExternalLink className="h-3 w-3" />
+                            {txLabel} <ExternalLink className="h-3 w-3" />
                           </a>
                         )}
                       </div>
                     </div>
-                  ))}
+                    )
+                  })}
                 </div>
               ) : (
                 <div className="rounded-xl border border-dashed border-slate-800 bg-[#0b1117] p-4 text-xs text-slate-400">

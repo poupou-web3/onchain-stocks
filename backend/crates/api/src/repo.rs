@@ -633,6 +633,16 @@ pub async fn fetch_stocks_by_tickers(pool: &PgPool, tickers: &[String]) -> Resul
     Ok(items)
 }
 
+pub async fn fetch_deployments_for_tickers(
+    pool: &PgPool,
+    tickers: &[String],
+) -> Result<Vec<(UnderlyingRecord, TokenDeploymentView)>> {
+    if tickers.is_empty() {
+        return Ok(Vec::new());
+    }
+    fetch_deployments(pool, None, None, Some(tickers)).await
+}
+
 pub async fn list_active_chain_names(pool: &PgPool) -> Result<Vec<(String, String)>> {
     Ok(sqlx::query_as("SELECT id, name FROM chains WHERE is_active ORDER BY display_order")
         .fetch_all(pool)

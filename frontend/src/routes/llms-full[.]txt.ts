@@ -11,6 +11,7 @@ export const Route = createFileRoute('/llms-full.txt')({
         let chainLines: string[] = []
         let issuerLines: string[] = []
         let topStockLines: string[] = []
+        let degraded = false
 
         try {
           const [chains, issuers, stocks] = await Promise.all([
@@ -32,6 +33,7 @@ export const Route = createFileRoute('/llms-full.txt')({
           )
         } catch {
           // Serve core reference text gracefully if API is temporarily unavailable
+          degraded = true
         }
 
         const contracts = Object.entries(UNISWAP_CONTRACTS_BY_CHAIN)
@@ -65,7 +67,7 @@ ${contracts}
         return new Response(body, {
           headers: {
             'Content-Type': 'text/plain; charset=utf-8',
-            'Cache-Control': 'public, max-age=300',
+            'Cache-Control': degraded ? 'no-store' : 'public, max-age=300',
           },
         })
       },

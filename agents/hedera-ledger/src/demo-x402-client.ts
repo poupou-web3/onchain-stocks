@@ -94,16 +94,55 @@ async function main() {
   const payerKey = PrivateKey.fromStringDer(payerKeyRaw)
   const feePayerId = AccountId.fromString(hederaRail.extra.feePayer)
   const payToId = AccountId.fromString(hederaRail.payTo)
-  const amount = BigInt(hederaRail.amount)
+  if (!/^\d+$/.test(hederaRail.amount.trim())) {
+    throw new Error(`Refusing non-integer x402 payment amount: '${hederaRail.amount}'`)
+  }
+  const amount = BigInt(hederaRail.amount.trim())
+  if (amount <= 0n) {
+    throw new Error(`Refusing non-positive x402 payment amount: ${amount.toString()}`)
+  }
+
+  // Mandatory client-side spend caps so a malicious/MITM'd 402 response cannot drain the payer wallet
+  const expectedPayTo = process.env.EXPECTED_PAY_TO?.trim()
+  if (expectedPayTo && payToId.toString() !== expectedPayTo) {
+    throw new Error(
+      `Refusing payment: server payTo (${payToId.toString()}) does not match EXPECTED_PAY_TO (${expectedPayTo})`,
+    )
+  }
+  if (payerId.toString() === payToId.toString() && process.env.ALLOW_SELF_PAY !== '1') {
+    throw new Error(
+      `Refusing self-payment (payer ${payerId.toString()} == payTo). Use an external counterparty account or set ALLOW_SELF_PAY=1.`,
+    )
+  }
+
+  if (hederaRail.asset === '0.0.0') {
+    const maxTinybars = BigInt(process.env.MAX_PAYMENT_TINYBARS || '50000000') // default 0.50 HBAR
+    if (amount > maxTinybars) {
+      throw new Error(
+        `Refusing HBAR payment of ${amount.toString()} tinybars: exceeds client cap MAX_PAYMENT_TINYBARS=${maxTinybars.toString()}`,
+      )
+    }
+  } else {
+    const maxTokenRaw = BigInt(process.env.MAX_PAYMENT_TOKEN_RAW || '100000') // default $0.10 (6 dec)
+    if (amount > maxTokenRaw) {
+      throw new Error(
+        `Refusing HTS token payment of ${amount.toString()} raw units: exceeds client cap MAX_PAYMENT_TOKEN_RAW=${maxTokenRaw.toString()}`,
+      )
+    }
+  }
 
   const client = hederaRail.network.includes('mainnet') ? Client.forMainnet() : Client.forTestnet()
   try {
     const tx = new TransferTransaction().setTransactionId(TransactionId.generate(feePayerId))
     if (hederaRail.asset === '0.0.0') {
-      tx.addHbarTransfer(payerId, Hbar.fromTinybars(-Number(amount)))
-      tx.addHbarTransfer(payToId, Hbar.fromTinybars(Number(amount)))
+      tx.addHbarTransfer(payerId, Hbar.fromTinybars(`-${amount.toString()}`))
+      tx.addHbarTransfer(payToId, Hbar.fromTinybars(amount.toString()))
     } else {
       const tokenId = TokenId.fromString(hederaRail.asset)
+      // @hashgraph/sdk Long-compatible signed string/number check
+      if (amount > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw new Error(`HTS token payment amount ${amount.toString()} exceeds safe integer limit`)
+      }
       tx.addTokenTransfer(tokenId, payerId, -Number(amount))
       tx.addTokenTransfer(tokenId, payToId, Number(amount))
     }

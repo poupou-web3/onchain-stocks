@@ -10,9 +10,9 @@ export default defineConfig({
   server: {
     proxy: {
       '^/api/v1/(?!admin/)': apiTarget,
-      '^/mcp$': apiTarget,
-      '^/openapi\\.json$': apiTarget,
-      '^/\\.well-known/(x402|agent-card)\\.json$': apiTarget,
+      '^/mcp($|\\?)': apiTarget,
+      '^/openapi\\.json($|\\?)': apiTarget,
+      '^/\\.well-known/(x402|agent-card)\\.json($|\\?)': apiTarget,
     },
   },
   resolve: {

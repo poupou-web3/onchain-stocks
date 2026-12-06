@@ -7,29 +7,108 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use chrono::Utc;
-use domain::{DecisionQuery, IssuerRecord, TokenDeploymentView, evaluate_routes};
-use rpc::{chain_slug_to_id, uniswap_chain_config};
+use domain::{DecisionQuery, DexPoolView, IssuerRecord, TokenDeploymentView, evaluate_routes};
+use rpc::{build_permit2_approve_tx, chain_slug_to_id, is_known_usd_stable, uniswap_chain_config};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::str::FromStr;
+
+fn encode_url_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => {
+                out.push('%');
+                out.push_str(&format!("{b:02X}"));
+            }
+        }
+    }
+    out
+}
 
 fn stock_url(site_url: &str, ticker: &str) -> String {
-    format!("{site_url}/stocks/{}", ticker.to_uppercase())
+    format!(
+        "{site_url}/stocks/{}",
+        encode_url_component(&ticker.trim().to_uppercase())
+    )
 }
 
 fn trade_url(site_url: &str, ticker: &str, deployment_id: Option<i64>, pool_id: Option<&str>) -> String {
-    let mut url = format!("{site_url}/trade?ticker={}", ticker.to_uppercase());
+    let mut url = format!(
+        "{site_url}/trade?ticker={}",
+        encode_url_component(&ticker.trim().to_uppercase())
+    );
     if let Some(id) = deployment_id {
         url.push_str(&format!("&deploymentId={id}"));
     }
-    if let Some(pid) = pool_id.filter(|s| !s.trim().is_empty()) {
-        url.push_str(&format!("&poolId={}", pid.trim()));
+    if let Some(pid) = pool_id.map(str::trim).filter(|s| !s.is_empty()) {
+        url.push_str(&format!("&poolId={}", encode_url_component(pid)));
     }
     url
 }
 
 fn compare_url(site_url: &str, tickers: &[String]) -> String {
-    format!("{site_url}/compare?tickers={}", tickers.join(","))
+    let joined = tickers
+        .iter()
+        .map(|t| encode_url_component(t))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("{site_url}/compare?tickers={joined}")
+}
+
+fn validate_slippage_bps(bps: u32) -> Result<u32, ApiError> {
+    if !(5..=2_500).contains(&bps) {
+        return Err(ApiError::new(
+            anyhow::anyhow!("slippage_bps must be between 5 (0.05%) and 2500 (25%)"),
+            StatusCode::BAD_REQUEST,
+        ));
+    }
+    Ok(bps)
+}
+
+fn resolve_input_amount_human(
+    side: &str,
+    chain_id: u64,
+    quote_addr: Address,
+    quote_symbol: &str,
+    amount_human: Option<f64>,
+    order_size_usd: f64,
+    live_stock_price_usd: Option<f64>,
+) -> Result<f64, ApiError> {
+    if let Some(explicit) = amount_human {
+        if !explicit.is_finite() || explicit <= 0.0 {
+            return Err(ApiError::new(
+                anyhow::anyhow!("amount_human must be a positive finite number"),
+                StatusCode::BAD_REQUEST,
+            ));
+        }
+        return Ok(explicit);
+    }
+    if side == "buy" {
+        if !is_known_usd_stable(chain_id, quote_addr) {
+            return Err(ApiError::new(
+                anyhow::anyhow!(
+                    "amount_human is required when buying with non-USD quote asset '{quote_symbol}' (cannot convert order_size_usd directly into {quote_symbol})"
+                ),
+                StatusCode::BAD_REQUEST,
+            ));
+        }
+        Ok(order_size_usd)
+    } else {
+        let price = live_stock_price_usd.filter(|p| p.is_finite() && *p > 0.0).ok_or_else(|| {
+            ApiError::new(
+                anyhow::anyhow!(
+                    "No live USD price available to derive sell share quantity from order_size_usd; pass amount_human explicitly"
+                ),
+                StatusCode::BAD_REQUEST,
+            )
+        })?;
+        Ok(order_size_usd / price)
+    }
 }
 
 fn decimal_to_raw_u256(human: f64, decimals: u8) -> Option<U256> {
@@ -262,9 +341,16 @@ pub async fn compute_dislocations(
     state: &AppState,
     q: &DislocationsQuery,
 ) -> Result<Value, ApiError> {
-    if !q.min_abs_bps.is_finite() || !q.min_tvl_usd.is_finite() {
+    if !q.min_abs_bps.is_finite() || q.min_abs_bps < 0.0 || !q.min_tvl_usd.is_finite() || q.min_tvl_usd < 0.0 {
         return Err(ApiError::new(
-            anyhow::anyhow!("min_abs_bps and min_tvl_usd must be finite numbers"),
+            anyhow::anyhow!("min_abs_bps and min_tvl_usd must be finite nonnegative numbers"),
+            StatusCode::BAD_REQUEST,
+        ));
+    }
+    let dir = q.direction.trim().to_ascii_lowercase();
+    if !matches!(dir.as_str(), "both" | "discount" | "premium") {
+        return Err(ApiError::new(
+            anyhow::anyhow!("direction must be 'both', 'discount', or 'premium'"),
             StatusCode::BAD_REQUEST,
         ));
     }
@@ -373,6 +459,8 @@ pub async fn execute_route_and_quote(
         ));
     }
 
+    let slippage_bps = validate_slippage_bps(req.slippage_bps)?;
+
     let rows = repo::fetch_deployments_all(&state.pool, None, Some(&ticker)).await?;
     if rows.is_empty() {
         return Err(ApiError::new(
@@ -407,17 +495,30 @@ pub async fn execute_route_and_quote(
         .filter(|s| !s.is_empty())
         .map(str::to_ascii_lowercase);
 
-    // Choose best Uniswap-executable deployment matching preferred_chain if requested
-    let chosen_route = decision
-        .routes
-        .iter()
-        .find(|r| {
-            chain_slug_to_id(&r.chain_id).is_some()
-                && pref_chain
-                    .as_deref()
-                    .is_none_or(|pc| r.chain_id.eq_ignore_ascii_case(pc))
-        })
-        .or_else(|| decision.routes.iter().find(|r| chain_slug_to_id(&r.chain_id).is_some()));
+    // Choose best Uniswap-executable deployment. When caller explicitly requests `preferred_chain`,
+    // never silently switch to another chain.
+    let chosen_route = if let Some(ref pc) = pref_chain {
+        let Some(matched) = decision
+            .routes
+            .iter()
+            .find(|r| chain_slug_to_id(&r.chain_id).is_some() && r.chain_id.eq_ignore_ascii_case(pc))
+        else {
+            return Err(ApiError::new(
+                anyhow::anyhow!(
+                    "No active Uniswap-supported deployment for '{}' on preferred_chain '{}'",
+                    underlying.ticker,
+                    pc
+                ),
+                StatusCode::NOT_FOUND,
+            ));
+        };
+        Some(matched)
+    } else {
+        decision
+            .routes
+            .iter()
+            .find(|r| chain_slug_to_id(&r.chain_id).is_some())
+    };
 
     let Some(selected_route) = chosen_route else {
         return Ok(json!({
@@ -458,11 +559,32 @@ pub async fn execute_route_and_quote(
                 StatusCode::BAD_REQUEST,
             )
         })?;
+    let quote_addr_parsed = Address::from_str(&quote_addr).map_err(|_| {
+        ApiError::new(
+            anyhow::anyhow!("Invalid quote token address"),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        )
+    })?;
+
+    let live_stock_price = selected_dep
+        .reference_token_price_usd
+        .or(selected_dep.largest_stable_price_usd)
+        .or(selected_dep.largest_pool_price_usd)
+        .filter(|p| p.is_finite() && *p > 0.0);
+
+    let amount_in_human = resolve_input_amount_human(
+        &side,
+        chain_id,
+        quote_addr_parsed,
+        &quote_symbol,
+        req.amount_human,
+        req.order_size_usd,
+        live_stock_price,
+    )?;
 
     let stock_decimals = selected_dep.decimals.clamp(0, 18) as u8;
-    let (token_in, token_in_symbol, token_in_decimals, token_out, token_out_symbol, token_out_decimals, amount_in_human) =
+    let (token_in, token_in_symbol, token_in_decimals, token_out, token_out_symbol, token_out_decimals) =
         if side == "buy" {
-            let amt = req.amount_human.unwrap_or(req.order_size_usd);
             (
                 quote_addr,
                 quote_symbol,
@@ -470,16 +592,8 @@ pub async fn execute_route_and_quote(
                 selected_dep.contract_address.clone(),
                 selected_dep.token_symbol.clone(),
                 stock_decimals,
-                amt,
             )
         } else {
-            let est_price = selected_dep
-                .reference_token_price_usd
-                .or(selected_dep.largest_stable_price_usd)
-                .or(selected_dep.largest_pool_price_usd)
-                .filter(|p| p.is_finite() && *p > 0.0)
-                .unwrap_or(100.0);
-            let amt = req.amount_human.unwrap_or(req.order_size_usd / est_price);
             (
                 selected_dep.contract_address.clone(),
                 selected_dep.token_symbol.clone(),
@@ -487,7 +601,6 @@ pub async fn execute_route_and_quote(
                 quote_addr,
                 quote_symbol,
                 quote_decimals,
-                amt,
             )
         };
 
@@ -505,17 +618,15 @@ pub async fn execute_route_and_quote(
         token_in_decimals,
         token_out_decimals,
         amount_in_raw: amount_in_raw.to_string(),
-        slippage_bps: req.slippage_bps.clamp(5, 2_500),
+        slippage_bps,
         wallet_address: req.wallet_address.clone(),
         routing_mode: req.routing_mode.clone(),
         pool_id: None,
     };
 
-    let quote_result = get_uniswap_quote(State(state.clone()), Json(quote_req)).await;
-    let (quote_json, quote_error) = match quote_result {
-        Ok(Json(q)) => (Some(serde_json::to_value(q).unwrap_or(Value::Null)), None),
-        Err(err) => (None, Some(err.message_for_agent())),
-    };
+    // Propagate quote errors (4xx/5xx) instead of returning 200 OK so x402 never charges on failed quotes.
+    let Json(quote) = get_uniswap_quote(State(state.clone()), Json(quote_req)).await?;
+    let quote_json = serde_json::to_value(quote).unwrap_or(Value::Null);
 
     let t_url = trade_url(&state.site_url, &underlying.ticker, Some(selected_dep.id), None);
     let s_url = stock_url(&state.site_url, &underlying.ticker);
@@ -525,7 +636,7 @@ pub async fn execute_route_and_quote(
         "ticker": underlying.ticker,
         "stock_name": underlying.name,
         "side": side,
-        "executable_on_uniswap": quote_json.is_some(),
+        "executable_on_uniswap": true,
         "selected_venue": {
             "deployment_id": selected_dep.id,
             "chain_id": selected_dep.chain_id,
@@ -544,7 +655,6 @@ pub async fn execute_route_and_quote(
             "warnings": selected_route.warnings,
         },
         "quote": quote_json,
-        "quote_error": quote_error,
         "runner_up_venues": decision.routes.iter().filter(|r| r.deployment_id != selected_route.deployment_id).take(4).collect::<Vec<_>>(),
         "global_notes": decision.global_notes,
         "citations": {
@@ -592,6 +702,8 @@ pub async fn execute_swap_prepare(
         ));
     }
 
+    let slippage_bps = validate_slippage_bps(req.slippage_bps)?;
+
     let quote_req = QuoteRequest {
         chain_id: req.chain_id,
         token_in: req.token_in.clone(),
@@ -599,7 +711,7 @@ pub async fn execute_swap_prepare(
         token_in_decimals: req.token_in_decimals,
         token_out_decimals: req.token_out_decimals,
         amount_in_raw: req.amount_in_raw.clone(),
-        slippage_bps: req.slippage_bps.clamp(5, 2_500),
+        slippage_bps,
         wallet_address: Some(req.wallet_address.clone()),
         routing_mode: req.routing_mode.clone(),
         pool_id: req.pool_id.clone(),
@@ -670,13 +782,44 @@ pub async fn execute_swap_prepare(
     });
 
     let permit2_step = quote.permit_data.as_ref().map(|pd| {
+        let onchain_approve_tx = (|| {
+            let token_addr = Address::from_str(&quote.token_in).ok()?;
+            let router_addr = Address::from_str(&quote.universal_router).ok()?;
+            let amount_u256 = U256::from_str(&quote.amount_in_raw).ok()?;
+            let expiration = pd
+                .pointer("/values/details/expiration")
+                .and_then(Value::as_u64)
+                .unwrap_or_else(|| {
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs()
+                        .saturating_add(20 * 60)
+                });
+            build_permit2_approve_tx(
+                quote.chain_id,
+                token_addr,
+                router_addr,
+                amount_u256,
+                expiration,
+            )
+            .ok()
+        })();
+
+        let instructions = if quote.source == "trading_api" {
+            "Option A (no re-encoding): sign and broadcast approval_step.tx (if present), then permit2_step.onchain_approve_tx, then swap_tx. Option B (gasless Permit2): sign permit2_step.typed_data locally and call POST /api/v1/uniswap/swap with the Trading API quote + permit signature."
+        } else {
+            "Option A (recommended for autonomous wallets, zero ABI re-encoding): sign and broadcast approval_step.tx (if present), then permit2_step.onchain_approve_tx (exact-amount 20-min Permit2.approve), then swap_tx. Option B (single-tx gasless Permit2): sign permit2_step.typed_data locally and prepend command 0x0a (PERMIT2_PERMIT) to UniversalRouter execute() locally."
+        };
+
         json!({
             "required": true,
             "scope": "exact_amount_20_min",
             "spender": quote.universal_router,
             "verifying_contract": quote.permit2,
+            "onchain_approve_tx": onchain_approve_tx,
             "typed_data": pd,
-            "signing_instructions": "Verify unsigned swap_tx locally first, sign PermitSingle EIP-712 typed_data locally with your wallet, and prepend command 0x0a (PERMIT2_PERMIT) locally before broadcasting. Never send signatures to the backend."
+            "signing_instructions": instructions,
         })
     });
 
@@ -749,17 +892,17 @@ fn default_portfolio_total() -> f64 {
     10_000.0
 }
 
-pub async fn execute_portfolio_plan(
-    state: &AppState,
-    req: PortfolioPlanRequest,
-) -> Result<Value, ApiError> {
-    if req.allocations.is_empty() || req.allocations.len() > 25 {
+fn normalize_portfolio_allocations(
+    allocations: &[PortfolioAllocationInput],
+    total_order_usd: f64,
+) -> Result<Vec<(String, f64)>, ApiError> {
+    if allocations.is_empty() || allocations.len() > 25 {
         return Err(ApiError::new(
             anyhow::anyhow!("allocations must contain between 1 and 25 tickers"),
             StatusCode::BAD_REQUEST,
         ));
     }
-    if !req.total_order_usd.is_finite() || req.total_order_usd <= 0.0 {
+    if !total_order_usd.is_finite() || total_order_usd <= 0.0 {
         return Err(ApiError::new(
             anyhow::anyhow!("total_order_usd must be a positive number"),
             StatusCode::BAD_REQUEST,
@@ -767,30 +910,90 @@ pub async fn execute_portfolio_plan(
     }
 
     let mut seen = HashSet::new();
-    let mut normalized: Vec<(String, f64)> = Vec::new();
-    let equal_share = req.total_order_usd / (req.allocations.len() as f64);
-
-    for a in &req.allocations {
+    let mut unique: Vec<(String, Option<f64>, Option<f64>)> = Vec::new();
+    for a in allocations {
+        if let Some(amt) = a.amount_usd {
+            if !amt.is_finite() || amt <= 0.0 {
+                return Err(ApiError::new(
+                    anyhow::anyhow!("allocation amount_usd must be a positive finite number"),
+                    StatusCode::BAD_REQUEST,
+                ));
+            }
+        }
+        if let Some(w) = a.weight_pct {
+            if !w.is_finite() || w <= 0.0 || w > 100.0 {
+                return Err(ApiError::new(
+                    anyhow::anyhow!("allocation weight_pct must be between 0 and 100"),
+                    StatusCode::BAD_REQUEST,
+                ));
+            }
+        }
         let t = a.ticker.trim().to_uppercase();
-        if t.is_empty() || !seen.insert(t.clone()) {
+        if t.is_empty() {
             continue;
         }
-        let usd = if let Some(explicit) = a.amount_usd.filter(|v| v.is_finite() && *v > 0.0) {
-            explicit
-        } else if let Some(w) = a.weight_pct.filter(|v| v.is_finite() && *v > 0.0) {
-            req.total_order_usd * (w / 100.0)
-        } else {
-            equal_share
-        };
-        normalized.push((t, usd));
+        if seen.insert(t.clone()) {
+            unique.push((t, a.amount_usd, a.weight_pct));
+        }
     }
 
+    if unique.is_empty() {
+        return Err(ApiError::new(
+            anyhow::anyhow!("allocations must contain at least one non-empty ticker"),
+            StatusCode::BAD_REQUEST,
+        ));
+    }
+
+    let equal_share = total_order_usd / (unique.len() as f64);
+    let normalized = unique
+        .into_iter()
+        .map(|(t, amt, w)| {
+            let usd = if let Some(explicit) = amt {
+                explicit
+            } else if let Some(weight) = w {
+                total_order_usd * (weight / 100.0)
+            } else {
+                equal_share
+            };
+            (t, usd)
+        })
+        .collect();
+
+    Ok(normalized)
+}
+
+pub async fn execute_portfolio_plan(
+    state: &AppState,
+    req: PortfolioPlanRequest,
+) -> Result<Value, ApiError> {
+    let normalized = normalize_portfolio_allocations(&req.allocations, req.total_order_usd)?;
+
     let tickers: Vec<String> = normalized.iter().map(|(t, _)| t.clone()).collect();
-    let (basket_items, active_chains, all_issuers) = tokio::try_join!(
+    let (basket_items, all_dep_rows, active_chains, all_issuers) = tokio::try_join!(
         repo::fetch_stocks_by_tickers(&state.pool, &tickers),
+        repo::fetch_deployments_for_tickers(&state.pool, &tickers),
         repo::list_active_chain_names(&state.pool),
         repo::list_issuers(&state.pool),
     )?;
+
+    let all_dep_ids: Vec<i64> = all_dep_rows.iter().map(|(_, d)| d.id).collect();
+    let all_pools = if all_dep_ids.is_empty() {
+        Vec::new()
+    } else {
+        repo::fetch_pools_for_deployments(&state.pool, &all_dep_ids).await?
+    };
+
+    let mut deps_by_ticker: HashMap<String, Vec<TokenDeploymentView>> = HashMap::new();
+    for (_, d) in all_dep_rows {
+        deps_by_ticker.entry(d.ticker.clone()).or_default().push(d);
+    }
+
+    let mut pools_by_dep: HashMap<i64, Vec<DexPoolView>> = HashMap::new();
+    for p in all_pools {
+        for &dep_id in &p.matched_deployment_ids {
+            pools_by_dep.entry(dep_id).or_default().push(p.clone());
+        }
+    }
 
     let issuers_map: HashMap<String, IssuerRecord> = all_issuers
         .into_iter()
@@ -801,6 +1004,13 @@ pub async fn execute_portfolio_plan(
         .map(|i| (i.ticker.clone(), i))
         .collect();
 
+    let pref_chain = req
+        .preferred_chain
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+
     let mut missing = Vec::new();
     let mut per_stock_plans = Vec::new();
 
@@ -809,10 +1019,15 @@ pub async fn execute_portfolio_plan(
             missing.push(ticker.clone());
             continue;
         }
-        let rows = repo::fetch_deployments_all(&state.pool, None, Some(ticker)).await?;
-        let deployments: Vec<TokenDeploymentView> = rows.into_iter().map(|(_, d)| d).collect();
-        let dep_ids: Vec<i64> = deployments.iter().map(|d| d.id).collect();
-        let pools = repo::fetch_pools_for_deployments(&state.pool, &dep_ids).await?;
+        let deployments = deps_by_ticker.remove(ticker).unwrap_or_default();
+        let mut seen_pool_ids = HashSet::new();
+        let pools: Vec<DexPoolView> = deployments
+            .iter()
+            .filter_map(|d| pools_by_dep.get(&d.id))
+            .flatten()
+            .filter(|p| seen_pool_ids.insert(p.id))
+            .cloned()
+            .collect();
         let d_query = DecisionQuery {
             order_size_usd: *alloc_usd,
             prefer_no_kyc: req.prefer_no_kyc,
@@ -820,20 +1035,29 @@ pub async fn execute_portfolio_plan(
             jurisdiction: req.jurisdiction.clone(),
         };
         let decision = evaluate_routes(ticker, &d_query, &deployments, &pools, &issuers_map);
-        let chosen = req
-            .preferred_chain
-            .as_deref()
-            .and_then(|pc| {
-                decision
-                    .routes
-                    .iter()
-                    .find(|r| r.chain_id.eq_ignore_ascii_case(pc))
+        let pref_match = pref_chain.as_deref().and_then(|pc| {
+            decision
+                .routes
+                .iter()
+                .find(|r| r.chain_id.eq_ignore_ascii_case(pc))
+        });
+        let preferred_chain_matched = pref_chain.is_none() || pref_match.is_some();
+        let chosen = pref_match.or(decision.top_recommendation.as_ref());
+        let preferred_chain_warning = if !preferred_chain_matched {
+            pref_chain.as_ref().map(|pc| {
+                format!(
+                    "Requested preferred_chain '{pc}' has no route for {ticker}; fell back to top recommendation."
+                )
             })
-            .or(decision.top_recommendation.as_ref());
+        } else {
+            None
+        };
 
         per_stock_plans.push(json!({
             "ticker": ticker,
             "allocation_usd": alloc_usd,
+            "preferred_chain_matched": preferred_chain_matched,
+            "preferred_chain_warning": preferred_chain_warning,
             "recommended": chosen,
             "stock_url": stock_url(&state.site_url, ticker),
             "trade_url": chosen.and_then(|r| {
@@ -1171,5 +1395,73 @@ mod tests {
         assert_eq!(decimal_to_raw_u256(100.5, 6), Some(U256::from(100_500_000u64)));
         assert_eq!(decimal_to_raw_u256(0.0, 6), None);
         assert_eq!(decimal_to_raw_u256(-1.0, 6), None);
+    }
+
+    #[test]
+    fn quote_amount_and_slippage_reject_unsafe_defaults() {
+        // Strict slippage bounds (never silently clamp)
+        assert!(validate_slippage_bps(0).is_err());
+        assert!(validate_slippage_bps(4).is_err());
+        assert!(validate_slippage_bps(2_501).is_err());
+        assert_eq!(validate_slippage_bps(50).unwrap(), 50);
+
+        // Buying with native ETH (non-USD) without amount_human MUST fail rather than quoting 1000 ETH
+        let eth_err = resolve_input_amount_human("buy", 8453, Address::ZERO, "ETH", None, 1_000.0, Some(130.0));
+        assert!(eth_err.is_err());
+
+        // Buying with Base USDC without amount_human uses order_size_usd
+        let usdc = Address::from_str("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913").unwrap();
+        assert_eq!(
+            resolve_input_amount_human("buy", 8453, usdc, "USDC", None, 1_000.0, Some(130.0)).unwrap(),
+            1_000.0
+        );
+
+        // Buying with ETH WITH explicit amount_human succeeds
+        assert_eq!(
+            resolve_input_amount_human("buy", 8453, Address::ZERO, "ETH", Some(0.25), 1_000.0, None).unwrap(),
+            0.25
+        );
+
+        // Selling without live price and without amount_human MUST fail instead of fabricating $100
+        assert!(resolve_input_amount_human("sell", 8453, usdc, "USDC", None, 1_000.0, None).is_err());
+        assert_eq!(
+            resolve_input_amount_human("sell", 8453, usdc, "USDC", None, 1_000.0, Some(200.0)).unwrap(),
+            5.0
+        );
+    }
+
+    #[test]
+    fn portfolio_allocation_normalizer_rejects_empty_and_preserves_total_on_dupes() {
+        // Whitespace-only tickers MUST return 400 (never charge x402 for empty output)
+        let blank = vec![PortfolioAllocationInput {
+            ticker: "   ".to_string(),
+            amount_usd: None,
+            weight_pct: None,
+        }];
+        assert!(normalize_portfolio_allocations(&blank, 10_000.0).is_err());
+
+        // Negative weight_pct MUST fail with 400
+        let neg = vec![PortfolioAllocationInput {
+            ticker: "NVDA".to_string(),
+            amount_usd: None,
+            weight_pct: Some(-10.0),
+        }];
+        assert!(normalize_portfolio_allocations(&neg, 10_000.0).is_err());
+
+        // Duplicate tickers deduplicate BEFORE dividing equal_share
+        let dupes = vec![
+            PortfolioAllocationInput { ticker: "nvda".to_string(), amount_usd: None, weight_pct: None },
+            PortfolioAllocationInput { ticker: "NVDA ".to_string(), amount_usd: None, weight_pct: None },
+        ];
+        let res = normalize_portfolio_allocations(&dupes, 10_000.0).unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].0, "NVDA");
+        assert!((res[0].1 - 10_000.0).abs() < 1e-6);
+
+        // Citation URLs percent-encode special characters
+        assert_eq!(
+            compare_url("https://stockchain.app", &["NVDA&evil=1".to_string()]),
+            "https://stockchain.app/compare?tickers=NVDA%26evil%3D1"
+        );
     }
 }

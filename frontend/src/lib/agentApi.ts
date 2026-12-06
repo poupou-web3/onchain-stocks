@@ -120,11 +120,13 @@ export interface HederaLedgerResponse {
     kind: string
     amount_usd: number | null
     rail: string | null
+    network?: string | null
     route: string | null
     category: string | null
     payer: string | null
     is_counterparty: boolean | null
     tx_hash: string | null
+    explorer_url?: string | null
     hashscan_tx_url: string | null
     memo: string | null
   }>

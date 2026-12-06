@@ -19,6 +19,7 @@ pub struct AppState {
     pub admin_token: Option<String>,
     pub rpc_health: Arc<Mutex<Option<(Instant, serde_json::Value)>>>,
     pub site_url: String,
+    pub trust_proxy: bool,
     pub x402: X402Service,
     pub hedera_ledger: HederaLedgerClient,
     pub rate_limiter: RateLimiter,

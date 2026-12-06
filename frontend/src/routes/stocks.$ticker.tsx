@@ -141,7 +141,9 @@ function StockDetailPage() {
     )
     goToTrade({
       deploymentId: depId,
-      poolId: pool.pair_address,
+      // Only pin the pool when its quote currency is selectable in the swap widget;
+      // otherwise navigate unpinned so auto-routing finds a valid path.
+      poolId: matchedQuote ? pool.pair_address : null,
       quote: matchedQuote?.address ?? null,
     })
   }

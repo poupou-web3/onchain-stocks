@@ -269,15 +269,11 @@ export function formatTokenUnits(raw: bigint | string | null | undefined, decima
   try {
     const val = typeof raw === 'bigint' ? raw : BigInt(raw)
     const str = formatUnits(val, decimals)
-    const num = Number(str)
-    if (!Number.isFinite(num)) return str
-    if (num === 0) return '0'
-    if (num < 0.000001) return '<0.000001'
-    const digits = num >= 1000 ? 2 : num >= 1 ? Math.min(4, maxDecimals) : maxDecimals
-    return num.toLocaleString('en-US', {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: digits,
-    })
+    const [whole, fraction = ''] = str.split('.')
+    const grouped = BigInt(whole).toLocaleString('en-US')
+    const visible = fraction.slice(0, maxDecimals).replace(/0+$/, '')
+    if (val > 0n && whole === '0' && !visible) return '<' + formatUnits(1n, maxDecimals)
+    return visible ? grouped + '.' + visible : grouped
   } catch {
     return '0'
   }

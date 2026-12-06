@@ -1,7 +1,7 @@
 use crate::handlers::ApiError;
 use crate::repo;
 use crate::state::AppState;
-use alloy_primitives::{Address, U256};
+use alloy_primitives::{Address, U256, aliases::U160};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -160,23 +160,63 @@ pub struct UniswapQuoteResponse {
     pub candidates: Vec<QuoteCandidate>,
     pub direct_route: Option<DirectRouteSpec>,
     pub trading_api_quote: Option<Value>,
+    pub trading_api_swap: Option<EncodedSwapTx>,
 }
 
-fn extract_trading_api_amount_out(resp: &Value) -> Option<String> {
+// The compatibility output is gross. With fees, only the swapper's
+// aggregated output describes the amount and floor delivered to the wallet.
+fn trading_output(resp: &Value, wallet: &str, token: &str, fee: Option<(Address, u32)>)
+    -> Option<(U256, U256, U256)>
+{
     let q = resp.get("quote")?;
-    if let Some(amt) = q.pointer("/output/amount").and_then(Value::as_str) {
-        return Some(amt.to_string());
+    let parse = |v: &Value, key: &str| U256::from_str(v.get(key)?.as_str()?).ok();
+    let matches = |v: &Value, key: &str, value: &str| {
+        v.get(key).and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case(value))
+    };
+    if let Some(outputs) = q.get("aggregatedOutputs").and_then(Value::as_array).filter(|v| !v.is_empty()) {
+        match fee {
+            Some((recipient, bps)) => {
+                if outputs.len() != 2 {
+                    return None;
+                }
+                let fee_recipient = format!("{recipient:#x}");
+                let is_fee = |item: &Value| {
+                    matches(item, "recipient", &fee_recipient)
+                        && matches(item, "token", token)
+                        && item
+                            .get("bps")
+                            .or_else(|| item.get("bips"))
+                            .and_then(Value::as_u64)
+                            == Some(u64::from(bps))
+                };
+                let fee_idx = outputs.iter().position(is_fee)?;
+                let user = outputs.get(1 - fee_idx)?;
+                if !matches(user, "recipient", wallet) || !matches(user, "token", token) {
+                    return None;
+                }
+                return Some((
+                    parse(user, "amount")?,
+                    parse(user, "minAmount")?,
+                    parse(&outputs[fee_idx], "amount")?,
+                ));
+            }
+            None => {
+                if outputs.len() != 1 {
+                    return None;
+                }
+                let user = outputs.first()?;
+                if !matches(user, "recipient", wallet) || !matches(user, "token", token) {
+                    return None;
+                }
+                return Some((parse(user, "amount")?, parse(user, "minAmount")?, U256::ZERO));
+            }
+        }
     }
-    if let Some(amt) = q.get("quote").and_then(Value::as_str) {
-        return Some(amt.to_string());
+    let output = q.get("output")?;
+    if fee.is_some() || !matches(output, "token", token) || !matches(output, "recipient", wallet) {
+        return None;
     }
-    if let Some(amt) = q
-        .pointer("/orderInfo/outputs/0/startAmount")
-        .and_then(Value::as_str)
-    {
-        return Some(amt.to_string());
-    }
-    None
+    Some((parse(output, "amount")?, parse(output, "minimumAmount")?, U256::ZERO))
 }
 
 fn compute_price_diagnostics(
@@ -234,6 +274,12 @@ pub async fn get_uniswap_quote(
     if amount_in.is_zero() {
         return Err(ApiError::new(
             anyhow::anyhow!("Swap input amount must be greater than zero"),
+            StatusCode::BAD_REQUEST,
+        ));
+    }
+    if !token_in.is_zero() && amount_in > U256::from(U160::MAX) {
+        return Err(ApiError::new(
+            anyhow::anyhow!("ERC-20 swap input exceeds Permit2 uint160 maximum"),
             StatusCode::BAD_REQUEST,
         ));
     }
@@ -296,6 +342,9 @@ pub async fn get_uniswap_quote(
         }
     );
 
+    if wallet.is_some() && !token_in.is_zero() && approval_state.is_none() {
+        return Err(ApiError::new(anyhow::anyhow!("Token allowance unavailable. Retry the quote."), StatusCode::BAD_GATEWAY));
+    }
     let mode = req.routing_mode.to_ascii_lowercase();
     let forced_pool = req
         .pool_id
@@ -312,6 +361,8 @@ pub async fn get_uniswap_quote(
             .unwrap_or_else(|| FALLBACK_QUOTE_SWAPPER.to_string());
         let base_payload = json!({
             "type": "EXACT_INPUT",
+            "permitAmount": "EXACT",
+            "generatePermitAsTransaction": true,
             "tokenIn": token_in_str,
             "tokenOut": token_out_str,
             "tokenInChainId": req.chain_id,
@@ -326,24 +377,19 @@ pub async fn get_uniswap_quote(
             let mut with_fee = base_payload.clone();
             with_fee["integratorFees"] = json!([{
                 "recipient": format!("{recipient:#x}"),
-                "bps": bps,
+                "bips": bps,
             }]);
-            match state.uniswap.quote(&with_fee).await {
-                Ok(resp) => Ok(resp),
-                Err(err) => {
-                    warn!(chain_id = req.chain_id, %err, "Trading API rejected integratorFees; retrying without integratorFees");
-                    state.uniswap.quote(&base_payload).await
-                }
-            }
+            state.uniswap.quote(&with_fee).await
         } else {
             state.uniswap.quote(&base_payload).await
         };
 
         match api_result {
             Ok(resp) => {
-                if let Some(amount_out_raw) = extract_trading_api_amount_out(&resp) {
-                    if let Ok(amount_out_u256) = U256::from_str(&amount_out_raw) {
-                        let min_out = apply_slippage_bps(amount_out_u256, req.slippage_bps);
+                if let Some((amount_out_u256, min_out, api_portion_amount)) =
+                    trading_output(&resp, &swapper, &token_out_str, state.swap_fee.active()) {
+                    if !min_out.is_zero() && min_out <= amount_out_u256 && resp["routing"] == "CLASSIC" {
+                        let amount_out_raw = amount_out_u256.to_string();
                         let amount_out_human = u256_to_f64(amount_out_u256, req.token_out_decimals);
                         let (exec_price, ref_price, dev_bps) = compute_price_diagnostics(
                             req.chain_id,
@@ -376,71 +422,89 @@ pub async fn get_uniswap_quote(
                             v.as_f64()
                                 .or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()))
                         });
-                        let permit_data = resp
-                            .get("permitData")
+                        let permit_data = approval_state.as_ref().and_then(|a| a.permit_data.clone());
+                        let fee_applied = state.swap_fee.active().is_some();
+
+                        let trading_api_swap = match resp
+                            .get("swapTransaction")
                             .filter(|v| !v.is_null())
-                            .cloned();
+                            .map(|tx| trading_transaction(tx, req.chain_id))
+                            .transpose()
+                        {
+                            Ok(parsed) => parsed,
+                            Err(err) => {
+                                if mode == "trading_api" {
+                                    return Err(err);
+                                }
+                                warn!(
+                                    chain_id = req.chain_id,
+                                    "Trading API returned unverifiable swapTransaction; falling back to on-chain quoter"
+                                );
+                                fallback_reason = Some(
+                                    "Trading API returned unverifiable swap transaction; fell back to on-chain Uniswap quoter"
+                                        .to_string(),
+                                );
+                                None
+                            }
+                        };
 
-                        let api_portion_bips = resp
-                            .pointer("/quote/portionBips")
-                            .and_then(Value::as_u64)
-                            .map(|v| v as u32);
-                        let api_portion_amount = resp
-                            .pointer("/quote/portionAmount")
-                            .and_then(Value::as_str)
-                            .and_then(|s| U256::from_str(s).ok())
-                            .unwrap_or(U256::ZERO);
-                        let fee_applied = api_portion_bips.is_some_and(|b| b > 0);
-
-                        return Ok(Json(UniswapQuoteResponse {
-                            source: "trading_api".to_string(),
-                            routing,
-                            route_label: route_string,
-                            chain_id: req.chain_id,
-                            token_in: token_in_str,
-                            token_out: token_out_str.clone(),
-                            amount_in_raw: amount_in.to_string(),
-                            amount_out_raw,
-                            min_amount_out_raw: min_out.to_string(),
-                            amount_in_human,
-                            amount_out_human,
-                            execution_price_usd: exec_price,
-                            reference_price_usd: ref_price,
-                            price_vs_reference_bps: dev_bps,
-                            slippage_bps: req.slippage_bps,
-                            interface_fee: InterfaceFeeInfo {
-                                bps: api_portion_bips.unwrap_or(state.swap_fee.bps),
-                                active: fee_applied,
-                                side: FeeSide::Output,
-                                token: token_out_str,
-                                amount_raw: api_portion_amount.to_string(),
-                                amount_human: u256_to_f64(api_portion_amount, req.token_out_decimals),
-                                recipient: state.swap_fee.recipient.map(|r| format!("{r:#x}")),
-                            },
-                            gas_estimate,
-                            gas_fee_usd,
-                            price_impact_pct,
-                            fee_pips: None,
-                            fee_is_dynamic: false,
-                            pool_id: None,
-                            hooks: None,
-                            universal_router: format!("{:#x}", cfg.universal_router),
-                            universal_router_version: cfg.universal_router_version.to_string(),
-                            permit2: format!("{:#x}", cfg.permit2),
-                            trading_api_enabled: true,
-                            fallback_reason: None,
-                            approval: approval_state,
-                            permit_data,
-                            candidates: Vec::new(),
-                            direct_route: None,
-                            trading_api_quote: resp.get("quote").cloned(),
-                        }));
+                        if fallback_reason.is_none() {
+                            return Ok(Json(UniswapQuoteResponse {
+                                source: "trading_api".to_string(),
+                                routing,
+                                route_label: route_string,
+                                chain_id: req.chain_id,
+                                token_in: token_in_str,
+                                token_out: token_out_str.clone(),
+                                amount_in_raw: amount_in.to_string(),
+                                amount_out_raw,
+                                min_amount_out_raw: min_out.to_string(),
+                                amount_in_human,
+                                amount_out_human,
+                                execution_price_usd: exec_price,
+                                reference_price_usd: ref_price,
+                                price_vs_reference_bps: dev_bps,
+                                slippage_bps: req.slippage_bps,
+                                interface_fee: InterfaceFeeInfo {
+                                    bps: if fee_applied { state.swap_fee.bps } else { 0 },
+                                    active: fee_applied,
+                                    side: FeeSide::Output,
+                                    token: token_out_str,
+                                    amount_raw: api_portion_amount.to_string(),
+                                    amount_human: u256_to_f64(api_portion_amount, req.token_out_decimals),
+                                    recipient: state.swap_fee.recipient.map(|r| format!("{r:#x}")),
+                                },
+                                gas_estimate,
+                                gas_fee_usd,
+                                price_impact_pct,
+                                fee_pips: None,
+                                fee_is_dynamic: false,
+                                pool_id: None,
+                                hooks: None,
+                                universal_router: format!("{:#x}", cfg.universal_router),
+                                universal_router_version: cfg.universal_router_version.to_string(),
+                                permit2: format!("{:#x}", cfg.permit2),
+                                trading_api_enabled: true,
+                                fallback_reason: None,
+                                approval: approval_state,
+                                permit_data,
+                                candidates: Vec::new(),
+                                direct_route: None,
+                                trading_api_swap,
+                                trading_api_quote: resp.get("quote").cloned(),
+                            }));
+                        }
                     }
                 }
-                fallback_reason = Some(
-                    "Trading API returned no executable route; fell back to on-chain Uniswap quoter"
-                        .to_string(),
-                );
+                if mode == "trading_api" {
+                    return Err(ApiError::new(anyhow::anyhow!("Trading API returned no verifiable swapper output"), StatusCode::BAD_GATEWAY));
+                }
+                if fallback_reason.is_none() {
+                    fallback_reason = Some(
+                        "Trading API returned no executable route; fell back to on-chain Uniswap quoter"
+                            .to_string(),
+                    );
+                }
             }
             Err(err) => {
                 warn!(chain_id = req.chain_id, %err, "Uniswap Trading API quote failed");
@@ -578,6 +642,7 @@ pub async fn get_uniswap_quote(
         candidates: onchain.candidates,
         direct_route: Some(onchain.best.direct_route),
         trading_api_quote: None,
+        trading_api_swap: None,
     }))
 }
 
@@ -600,6 +665,54 @@ pub enum BuildSwapRequest {
         deadline_secs: Option<u64>,
         permit2_signed: Option<PermitSingleSigned>,
     },
+}
+
+fn trading_transaction(swap: &Value, chain_id: u64) -> Result<EncodedSwapTx, ApiError> {
+    let to = swap
+        .get("to")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ApiError::new(anyhow::anyhow!("Missing swap.to"), StatusCode::BAD_GATEWAY)
+        })?
+        .to_string();
+    let cfg = uniswap_chain_config(chain_id).ok_or_else(|| {
+        ApiError::new(anyhow::anyhow!("Unsupported router chain"), StatusCode::BAD_REQUEST)
+    })?;
+    if !to.eq_ignore_ascii_case(&format!("{:#x}", cfg.universal_router))
+        || swap.get("chainId").and_then(Value::as_u64).is_some_and(|id| id != chain_id) {
+        return Err(ApiError::new(anyhow::anyhow!("Unexpected Trading API router or chain"), StatusCode::BAD_GATEWAY));
+    }
+    let data = swap
+        .get("data")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ApiError::new(anyhow::anyhow!("Missing swap.data"), StatusCode::BAD_GATEWAY)
+        })?
+        .to_string();
+    let value = swap
+        .get("value")
+        .and_then(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .or_else(|| v.as_u64().map(|n| n.to_string()))
+        })
+        .unwrap_or_else(|| "0".to_string());
+    let gas_limit = swap.get("gasLimit").and_then(|v| {
+        v.as_str()
+            .map(str::to_string)
+            .or_else(|| v.as_u64().map(|n| n.to_string()))
+    });
+    
+    Ok(EncodedSwapTx {
+        to,
+        data,
+        value,
+        chain_id,
+        gas_limit,
+        commands_hex: "trading_api".to_string(),
+        protocol_label: "Uniswap Trading API".to_string(),
+        universal_router_version: "2.1.2".to_string(),
+    })
 }
 
 /// POST /api/v1/uniswap/swap
@@ -642,44 +755,7 @@ pub async fn build_uniswap_swap(
                 )
             })?;
 
-            let to = swap
-                .get("to")
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    ApiError::new(anyhow::anyhow!("Missing swap.to"), StatusCode::BAD_GATEWAY)
-                })?
-                .to_string();
-            let data = swap
-                .get("data")
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    ApiError::new(anyhow::anyhow!("Missing swap.data"), StatusCode::BAD_GATEWAY)
-                })?
-                .to_string();
-            let value = swap
-                .get("value")
-                .and_then(|v| {
-                    v.as_str()
-                        .map(str::to_string)
-                        .or_else(|| v.as_u64().map(|n| n.to_string()))
-                })
-                .unwrap_or_else(|| "0".to_string());
-            let gas_limit = swap.get("gasLimit").and_then(|v| {
-                v.as_str()
-                    .map(str::to_string)
-                    .or_else(|| v.as_u64().map(|n| n.to_string()))
-            });
-
-            Ok(Json(EncodedSwapTx {
-                to,
-                data,
-                value,
-                chain_id,
-                gas_limit,
-                commands_hex: "trading_api".to_string(),
-                protocol_label: "Uniswap Trading API".to_string(),
-                universal_router_version: "2.1.2".to_string(),
-            }))
+            trading_transaction(swap, chain_id).map(Json)
         }
         BuildSwapRequest::OnchainDirect {
             chain_id,
@@ -700,6 +776,30 @@ pub async fn build_uniswap_swap(
                 .unwrap_or_default()
                 .as_secs();
             let deadline = deadline_secs.unwrap_or(now + 1_200); // default 20m
+
+            let cfg = uniswap_chain_config(chain_id).ok_or_else(|| {
+                ApiError::new(anyhow::anyhow!("Unsupported router chain"), StatusCode::BAD_REQUEST)
+            })?;
+            direct_route.validate_tokens(&cfg, token_in_addr, token_out_addr)
+                .map_err(|err| ApiError::new(err, StatusCode::BAD_REQUEST))?;
+            if amount_in.is_zero() || min_out.is_zero() || deadline <= now || deadline > now + 3600 {
+                return Err(ApiError::new(anyhow::anyhow!("Invalid swap amount, minimum or deadline"), StatusCode::BAD_REQUEST));
+            }
+            if !token_in_addr.is_zero() && amount_in > U256::from(U160::MAX) {
+                return Err(ApiError::new(
+                    anyhow::anyhow!("ERC-20 swap input exceeds Permit2 uint160 maximum"),
+                    StatusCode::BAD_REQUEST,
+                ));
+            }
+            if let Some(permit) = &permit2_signed {
+                if parse_address(&permit.token, "permit token")? != token_in_addr
+                    || parse_address(&permit.spender, "permit spender")? != cfg.universal_router
+                    || parse_u256(&permit.amount, "permit amount")? != amount_in
+                    || !(now..=now+1200).contains(&permit.expiration)
+                    || !(now..=now+1200).contains(&permit.sig_deadline) {
+                    return Err(ApiError::new(anyhow::anyhow!("Permit does not match this swap"), StatusCode::BAD_REQUEST));
+                }
+            }
 
             // Server-enforced interface fee directive (never client-controlled)
             let fee_directive = state.swap_fee.active().map(|(recipient, bps)| {
@@ -764,4 +864,50 @@ pub async fn submit_uniswap_order(
         .await
         .map_err(|err| ApiError::new(err, StatusCode::BAD_GATEWAY))?;
     Ok(Json(resp))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trading_quote_uses_recipient_net_amount_and_minimum() {
+        let wallet = "0x1111111111111111111111111111111111111111";
+        let treasury = "0x2222222222222222222222222222222222222222";
+        let token = "0x3333333333333333333333333333333333333333";
+        let fee = Some((Address::from_str(treasury).unwrap(), 1));
+        let mut response = json!({"quote":{
+            "output":{"amount":"1000000","minimumAmount":"995000","recipient":wallet,"token":token},
+            "aggregatedOutputs":[
+                {"token":token,"recipient":wallet,"amount":"999900","minAmount":"994900","bps":9999},
+                {"token":token,"recipient":treasury,"amount":"100","bps":1}
+            ]
+        }});
+        assert_eq!(trading_output(&response,wallet,token,fee),
+            Some((U256::from(999900),U256::from(994900),U256::from(100))));
+        // Order-independent aggregatedOutputs ([fee, user] with bips alias)
+        let reversed = json!({"quote":{
+            "aggregatedOutputs":[
+                {"token":token,"recipient":treasury,"amount":"100","bips":1},
+                {"token":token,"recipient":wallet,"amount":"999900","minAmount":"994900","bips":9999}
+            ]
+        }});
+        assert_eq!(trading_output(&reversed,wallet,token,fee),
+            Some((U256::from(999900),U256::from(994900),U256::from(100))));
+        assert!(trading_output(&response,treasury,token,fee).is_none());
+        response["quote"]["aggregatedOutputs"] = Value::Null;
+        assert!(trading_output(&response,wallet,token,fee).is_none());
+        assert_eq!(trading_output(&response,wallet,token,None).unwrap().1,U256::from(995000));
+    }
+
+    #[test]
+    fn trading_transaction_rejects_mismatched_router_or_chain() {
+        let wrong_router = json!({"to":"0x1111111111111111111111111111111111111111","data":"0x1234","chainId":8453});
+        assert!(trading_transaction(&wrong_router, 8453).is_err());
+        let cfg = uniswap_chain_config(8453).unwrap();
+        let wrong_chain = json!({"to":format!("{:#x}", cfg.universal_router),"data":"0x1234","chainId":1});
+        assert!(trading_transaction(&wrong_chain, 8453).is_err());
+        let valid = json!({"to":format!("{:#x}", cfg.universal_router),"data":"0x1234","chainId":8453,"value":"0"});
+        assert!(trading_transaction(&valid, 8453).is_ok());
+    }
 }

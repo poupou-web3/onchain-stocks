@@ -171,6 +171,7 @@ export interface UniswapQuoteResponse {
   permit_data: PermitTypedData | null
   candidates: QuoteCandidate[]
   direct_route: DirectRouteSpec | null
+  trading_api_swap?: EncodedSwapTxResponse | null
   trading_api_quote: Record<string, unknown> | null
 }
 

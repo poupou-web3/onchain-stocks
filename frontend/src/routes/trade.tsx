@@ -295,9 +295,7 @@ function TradePage() {
               pools={detail.pools}
               referencePriceUsd={refPrice}
               selectionOverride={selectionOverride}
-              onClearForcedPool={() =>
-                setSelectionOverride((prev) => (prev ? { ...prev, poolId: null } : null))
-              }
+              onClearForcedPool={() => setSelectionOverride(null)}
             />
           ) : (
             <div className="rounded-2xl border border-slate-800/80 bg-[#101822] p-8 text-center text-xs text-slate-400">

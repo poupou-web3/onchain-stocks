@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   useAccount,
@@ -7,13 +7,15 @@ import {
   useSendTransaction,
   useSignTypedData,
   useSwitchChain,
-  useWaitForTransactionReceipt,
+  useConfig,
 } from 'wagmi'
-import type { Address, Hex } from 'viem'
+import { encodeFunctionData, formatUnits, parseAbi, type Address } from 'viem'
+import { getAccount, getPublicClient } from 'wagmi/actions'
+import { useSwapOperation } from '~/components/wallet/SwapOperation'
+import { attachPermit, checkQuote, exactPermit, verifySwap, type SwapIntent } from '~/lib/swapSafety'
 import {
   AlertTriangle,
   ArrowDownUp,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   ExternalLink,
@@ -37,6 +39,8 @@ import {
 import {
   CHAIN_SLUG_TO_EVM_ID,
   PAY_TOKENS_BY_CHAIN,
+  PERMIT2_ADDRESS,
+  UNISWAP_CONTRACTS_BY_CHAIN,
   erc20Abi,
   explorerAddressUrl,
   explorerTxUrl,
@@ -52,9 +56,7 @@ import {
   buildUniswapSwap,
   fetchUniswapConfig,
   fetchUniswapQuote,
-  submitUniswapOrder,
-  type PermitSingleSignedPayload,
-  type PermitTypedData,
+
 } from '~/lib/uniswapApi'
 import { chainMeta, shortProviderName } from '~/components/chips/Badges'
 import { useWalletModal } from '~/components/wallet/Web3Provider'
@@ -99,24 +101,6 @@ function protocolBadgeStyle(source: string): { label: string; className: string 
   }
 }
 
-function sanitizePermitTypes(types: Record<string, Array<{ name: string; type: string }>>) {
-  const cleaned: Record<string, Array<{ name: string; type: string }>> = {}
-  for (const [k, v] of Object.entries(types)) {
-    if (k !== 'EIP712Domain') {
-      cleaned[k] = v
-    }
-  }
-  return cleaned
-}
-
-function inferPrimaryType(permitData: PermitTypedData): string {
-  if (permitData.primaryType) return permitData.primaryType
-  if (permitData.types.PermitSingle) return 'PermitSingle'
-  if (permitData.types.PermitBatch) return 'PermitBatch'
-  const firstKey = Object.keys(permitData.types).find((k) => k !== 'EIP712Domain')
-  return firstKey || 'PermitSingle'
-}
-
 export function UniswapSwapWidget({
   ticker,
   stockName,
@@ -145,12 +129,13 @@ export function UniswapSwapWidget({
   const { signTypedDataAsync } = useSignTypedData()
   const { sendTransactionAsync } = useSendTransaction()
 
-  const { data: uniswapConfig } = useQuery({
+  const uniswapConfigQuery = useQuery({
     queryKey: ['uniswap-config'],
     queryFn: fetchUniswapConfig,
     staleTime: 300_000,
     enabled: mounted,
   })
+  const uniswapConfig = uniswapConfigQuery.data
 
   // Filter to active EVM deployments supported by Uniswap (Base, Robinhood, Ethereum, BSC)
   const evmDeployments = useMemo(() => {
@@ -182,21 +167,24 @@ export function UniswapSwapWidget({
   const [payTokenAddr, setPayTokenAddr] = useState<string>('')
   const [amountInput, setAmountInput] = useState<string>('100')
   const [debouncedAmount, setDebouncedAmount] = useState<string>('100')
-  const [slippageBps, setSlippageBps] = useState<number>(50)
+  const [presetBps, setPresetBps] = useState<number>(50)
   const [customSlippage, setCustomSlippage] = useState<string>('')
+  const slippageBps = customSlippage ? Math.round(Number(customSlippage) * 100) : presetBps
   const [routingMode, setRoutingMode] = useState<'auto' | 'trading_api' | 'onchain_direct'>('auto')
   const [forcedPoolId, setForcedPoolId] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
 
-  // Transaction lifecycle state
-  const [txPhase, setTxPhase] = useState<
-    'idle' | 'approving' | 'signing_permit' | 'building_tx' | 'swapping' | 'submitted_order' | 'confirmed' | 'error'
-  >('idle')
-  const [txError, setTxError] = useState<string | null>(null)
-  const [approvalTxHash, setApprovalTxHash] = useState<Hex | undefined>(undefined)
-  const [swapTxHash, setSwapTxHash] = useState<Hex | undefined>(undefined)
-  const [orderId, setOrderId] = useState<string | null>(null)
+  const config = useConfig()
+  const { operation, busy: isBusy, run, dismiss } = useSwapOperation()
+  const txPhase = operation?.phase
+  const txError = operation?.error
+  const confirmationUnavailable = Boolean(operation?.confirmationUnavailable)
+  const alive = useRef(false)
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
 
   // Keep selected deployment in sync when ticker / deployments change
   useEffect(() => {
@@ -210,10 +198,23 @@ export function UniswapSwapWidget({
     }
   }, [evmDeployments, selectedDepId])
 
-  // Apply external selection override (e.g. clicking "Swap" on a pool row or deployment card)
+  // Apply each external selection override once (e.g. clicking "Swap" on a pool row)
+  // without clobbering manual user changes when background queries refresh `deployments`.
+  const appliedOverrideRef = useRef<SwapSelectionOverride | null>(null)
   useEffect(() => {
-    if (!selectionOverride) return
-    if (selectionOverride.deploymentId && evmDeployments.some((d) => d.id === selectionOverride.deploymentId)) {
+    if (!selectionOverride) {
+      appliedOverrideRef.current = null
+      return
+    }
+    if (appliedOverrideRef.current === selectionOverride) return
+    if (
+      selectionOverride.deploymentId &&
+      !evmDeployments.some((d) => d.id === selectionOverride.deploymentId)
+    ) {
+      return
+    }
+    appliedOverrideRef.current = selectionOverride
+    if (selectionOverride.deploymentId) {
       setSelectedDepId(selectionOverride.deploymentId)
     }
     if (selectionOverride.side) {
@@ -225,8 +226,6 @@ export function UniswapSwapWidget({
     if (selectionOverride.quoteAddress) {
       setPayTokenAddr(selectionOverride.quoteAddress)
     }
-    setTxPhase('idle')
-    setTxError(null)
   }, [selectionOverride, evmDeployments])
 
   const selectedDep = useMemo(
@@ -304,12 +303,16 @@ export function UniswapSwapWidget({
   }, [side, selectedDep, selectedPayToken])
 
   const amountInRawBigInt = useMemo(
-    () => (tokenIn ? safeParseUnits(debouncedAmount, tokenIn.decimals) : null),
-    [debouncedAmount, tokenIn],
+    () => (tokenIn ? safeParseUnits(amountInput, tokenIn.decimals) : null),
+    [amountInput, tokenIn],
   )
 
+  const slippageValid = customSlippage === '' || (/^\d*\.?\d{0,2}$/.test(customSlippage)
+    && Number(customSlippage) >= 0.05 && Number(customSlippage) <= 25)
+  const amountPrecise = !tokenIn || !(amountInput.split('.')[1] ?? '').slice(tokenIn.decimals).match(/[1-9]/)
+  const formReady = amountInput === debouncedAmount && slippageValid && amountPrecise
   // Live wallet balances for input token
-  const { data: nativeBal, refetch: refetchNativeBal } = useBalance({
+  const { data: nativeBal } = useBalance({
     address,
     chainId: targetChainId ?? undefined,
     query: {
@@ -317,7 +320,7 @@ export function UniswapSwapWidget({
     },
   })
 
-  const { data: erc20Bal, refetch: refetchErc20Bal } = useReadContract({
+  const { data: erc20Bal } = useReadContract({
     address: tokenIn && !tokenIn.isNative ? tokenIn.address : undefined,
     abi: erc20Abi,
     functionName: 'balanceOf',
@@ -343,6 +346,7 @@ export function UniswapSwapWidget({
   const quoteQuery = useQuery({
     queryKey: [
       'uniswap-quote',
+      tokenIn?.decimals, tokenOut?.decimals,
       targetChainId,
       tokenIn?.address,
       tokenOut?.address,
@@ -373,48 +377,27 @@ export function UniswapSwapWidget({
       )
     },
     enabled: Boolean(
-      mounted && targetChainId && tokenIn && tokenOut && amountInRawBigInt && amountInRawBigInt > 0n,
+      mounted && formReady && targetChainId && tokenIn && tokenOut && amountInRawBigInt && amountInRawBigInt > 0n,
     ),
     staleTime: 12_000,
     refetchInterval: 25_000,
     retry: false,
   })
 
-  // Track ERC-20 Permit2 approval confirmation
-  const approvalReceipt = useWaitForTransactionReceipt({
-    hash: approvalTxHash,
-    chainId: targetChainId ?? undefined,
-    query: { enabled: Boolean(approvalTxHash && targetChainId) },
-  })
-
-  useEffect(() => {
-    if (approvalReceipt.isSuccess && txPhase === 'approving') {
-      setTxPhase('idle')
-      setApprovalTxHash(undefined)
-      void quoteQuery.refetch()
+  const quote = formReady && !quoteQuery.isError ? quoteQuery.data : undefined
+  const intent: SwapIntent | null = targetChainId && address && tokenIn && tokenOut && amountInRawBigInt
+    ? {account:address, chainId:targetChainId, tokenIn:tokenIn.address, tokenOut:tokenOut.address,
+       amount:amountInRawBigInt, slippageBps, pool:forcedPoolId} : null
+  const formKey = [address, targetChainId, tokenIn?.address, tokenOut?.address, amountInput,
+    slippageBps, customSlippage, routingMode, forcedPoolId].join('|')
+  const latestForm = useRef(formKey)
+  latestForm.current = formKey
+  function checkWallet() {
+    const current = getAccount(config)
+    if (!alive.current || latestForm.current !== formKey || current.address !== address || current.chainId !== targetChainId) {
+      throw new Error('Trade, account or network changed. Review the current quote.')
     }
-  }, [approvalReceipt.isSuccess, txPhase, quoteQuery])
-
-  // Track Universal Router swap confirmation
-  const swapReceipt = useWaitForTransactionReceipt({
-    hash: swapTxHash,
-    chainId: targetChainId ?? undefined,
-    query: { enabled: Boolean(swapTxHash && targetChainId) },
-  })
-
-  useEffect(() => {
-    if (swapReceipt.isSuccess && txPhase === 'swapping') {
-      setTxPhase('confirmed')
-      void refetchNativeBal()
-      void refetchErc20Bal()
-      void quoteQuery.refetch()
-    } else if (swapReceipt.isError && txPhase === 'swapping') {
-      setTxPhase('error')
-      setTxError('Swap transaction reverted on-chain. Check slippage or pool liquidity.')
-    }
-  }, [swapReceipt.isSuccess, swapReceipt.isError, txPhase, refetchNativeBal, refetchErc20Bal, quoteQuery])
-
-  const quote = quoteQuery.data ?? null
+  }
   const wrongNetwork = Boolean(mounted && isConnected && targetChainId && walletChainId !== targetChainId)
 
   const handleSwitchToTargetChain = () => {
@@ -436,11 +419,11 @@ export function UniswapSwapWidget({
 
   const handleFlipSide = () => {
     setSide((prev) => (prev === 'buy' ? 'sell' : 'buy'))
-    setAmountInput((prev) => (prev === '100' && side === 'buy' ? '1' : '100'))
-    setTxPhase('idle')
-    setTxError(null)
-    setSwapTxHash(undefined)
-    setOrderId(null)
+    setAmountInput((prev) => {
+      if (side === 'buy' && prev === '100') return '1'
+      if (side === 'sell' && prev === '1') return '100'
+      return prev
+    })
   }
 
   const applyBalanceFraction = (fraction: number) => {
@@ -453,126 +436,72 @@ export function UniswapSwapWidget({
     }
     const scaled =
       fraction >= 1 ? usable : (usable * BigInt(Math.round(fraction * 1000))) / 1000n
-    const formatted = formatTokenUnits(scaled, tokenIn.decimals, 6).replace(/,/g, '')
-    setAmountInput(formatted)
+    setAmountInput(formatUnits(scaled, tokenIn.decimals))
   }
 
-  const handleApprovePermit2 = async () => {
-    if (!quote?.approval?.erc20_approval_tx || !targetChainId) return
-    setTxError(null)
-    setTxPhase('approving')
-    try {
-      const tx = quote.approval.erc20_approval_tx
-      const hash = await sendTransactionAsync({
-        chainId: targetChainId,
-        to: tx.to as Address,
-        data: tx.data as Hex,
-        value: BigInt(tx.value || '0'),
-      })
-      setApprovalTxHash(hash)
-    } catch (err) {
-      setTxPhase('error')
-      setTxError(err instanceof Error ? err.message.split('\n')[0] : 'Approval rejected')
-    }
-  }
+  const approval = quote?.approval
+  const allowanceKnown = tokenIn?.isNative || Boolean(approval && approval.chain_id === targetChainId
+    && approval.token_in.toLowerCase() === tokenIn?.address.toLowerCase()
+    && /^\d+$/.test(approval.erc20_allowance_permit2_raw))
+  const needsApproval = Boolean(!tokenIn?.isNative && approval && allowanceKnown && intent
+    && BigInt(approval.erc20_allowance_permit2_raw) < intent.amount)
+  const reset = needsApproval && approval?.erc20_allowance_permit2_raw !== '0'
 
-  const handleExecuteSwap = async () => {
-    if (!quote || !targetChainId) return
-    setTxError(null)
-    setSwapTxHash(undefined)
-    setOrderId(null)
-
-    try {
-      // 1. Optional EIP-712 Permit2 gasless signature
-      let signature: string | undefined
-      let permit2Signed: PermitSingleSignedPayload | undefined
-
-      if (quote.permit_data) {
-        setTxPhase('signing_permit')
-        const pd = quote.permit_data
-        const primaryType = inferPrimaryType(pd)
-        const types = sanitizePermitTypes(pd.types)
-
-        signature = await signTypedDataAsync({
-          domain: pd.domain,
-          types,
-          primaryType,
-          message: pd.values,
-        })
-
-        // For direct Universal Router encoding, pack the exact PermitSingle fields
-        if (quote.source !== 'trading_api') {
-          const vals = pd.values as {
-            details: { token: string; amount: string; expiration: number; nonce: number }
-            spender: string
-            sigDeadline: number
+  async function submit(kind: 'swap'|'approval') {
+    if (!intent || !quote || !allowanceKnown || wrongNetwork || insufficientBalance || isBusy
+      || (kind === 'approval') !== needsApproval) return
+    const client = getPublicClient(config, {chainId:intent.chainId})
+    if (!client) return
+    const label = kind === 'approval' ? `${reset ? 'Reset' : 'Approve'} ${tokenIn?.symbol}`
+      : `${amountInput} ${tokenIn?.symbol} → ${tokenOut?.symbol}`
+    await run({kind, chainId:intent.chainId, account:intent.account, label}, async phase => {
+      checkWallet()
+      checkQuote(quote, intent)
+      if (!uniswapConfig || quote.interface_fee.active !== uniswapConfig.interface_fee_active ||
+        (quote.interface_fee.active && (quote.interface_fee.bps !== uniswapConfig.interface_fee_bps ||
+        quote.interface_fee.recipient?.toLowerCase() !== uniswapConfig.interface_fee_recipient?.toLowerCase()))) {
+        throw new Error('Interface fee configuration changed. Refresh the quote before continuing.')
+      }
+      if (!tokenIn?.isNative) {
+        const allowance = await client.readContract({address:intent.tokenIn, abi:erc20Abi,
+          functionName:'allowance', args:[intent.account, PERMIT2_ADDRESS]})
+        if (kind === 'approval') {
+          if (allowance >= intent.amount || (allowance > 0n) !== reset) {
+            void quoteQuery.refetch()
+            throw new Error('Allowance changed. Review the refreshed quote.')
           }
-          permit2Signed = {
-            token: vals.details.token,
-            amount: String(vals.details.amount),
-            expiration: Number(vals.details.expiration),
-            nonce: Number(vals.details.nonce),
-            spender: vals.spender,
-            sig_deadline: Number(vals.sigDeadline),
-            signature,
-          }
+          checkWallet()
+          return sendTransactionAsync({account:intent.account, chainId:intent.chainId, to:intent.tokenIn, value:0n,
+            data:encodeFunctionData({abi:erc20Abi,functionName:'approve',args:[PERMIT2_ADDRESS,reset ? 0n : intent.amount]})})
+        }
+        if (allowance < intent.amount) {
+          void quoteQuery.refetch()
+          throw new Error('Insufficient allowance. Refreshing approval requirements.')
         }
       }
-
-      // 2. If Trading API returned a gasless UniswapX order (DUTCH_V2 / DUTCH_V3 / PRIORITY)
-      if (
-        quote.source === 'trading_api' &&
-        ['DUTCH_V2', 'DUTCH_V3', 'PRIORITY'].includes(quote.routing) &&
-        quote.trading_api_quote &&
-        signature
-      ) {
-        setTxPhase('building_tx')
-        const orderResp = await submitUniswapOrder({
-          quote: quote.trading_api_quote,
-          signature,
-          routing: quote.routing,
-        })
-        setOrderId(String(orderResp.orderId || orderResp.hash || 'submitted'))
-        setTxPhase('submitted_order')
-        return
+      const built = quote.source === 'trading_api' && quote.trading_api_quote
+        ? quote.trading_api_swap ?? await buildUniswapSwap({source:'trading_api', chain_id:intent.chainId, quote:quote.trading_api_quote})
+        : await buildUniswapSwap({source:'onchain_direct', chain_id:intent.chainId,
+          token_in:intent.tokenIn, token_out:intent.tokenOut, amount_in_raw:intent.amount.toString(),
+          min_amount_out_raw:quote.min_amount_out_raw, direct_route:quote.direct_route!})
+      const tx = await verifySwap(built, quote, intent, client)
+      if (!tokenIn?.isNative) {
+        const [amount, expiration, nonce] = await client.readContract({address:PERMIT2_ADDRESS,
+          abi:parseAbi(['function allowance(address,address,address) view returns (uint160,uint48,uint48)']),
+          functionName:'allowance', args:[intent.account,intent.tokenIn,UNISWAP_CONTRACTS_BY_CHAIN[intent.chainId].universalRouter]})
+        const now = Math.floor(Date.now()/1000)
+        if (amount < intent.amount || expiration <= now + 300) {
+          checkWallet()
+          phase('signing_permit')
+          const permit = exactPermit(intent,nonce,now)
+          const signature = await signTypedDataAsync({...permit,account:intent.account})
+          tx.data = attachPermit(tx.data,permit,signature)
+        }
       }
-
-      // 3. Build executable Universal Router v2.1.2 calldata
-      setTxPhase('building_tx')
-      const builtTx =
-        quote.source === 'trading_api' && quote.trading_api_quote
-          ? await buildUniswapSwap({
-              source: 'trading_api',
-              chain_id: targetChainId,
-              quote: quote.trading_api_quote,
-              permit_data: quote.permit_data,
-              signature,
-            })
-          : await buildUniswapSwap({
-              source: 'onchain_direct',
-              chain_id: targetChainId,
-              token_in: quote.token_in,
-              token_out: quote.token_out,
-              direct_route: quote.direct_route!,
-              amount_in_raw: quote.amount_in_raw,
-              min_amount_out_raw: quote.min_amount_out_raw,
-              permit2_signed: permit2Signed,
-            })
-
-      // 4. Broadcast transaction via connected wallet
-      setTxPhase('swapping')
-      const hash = await sendTransactionAsync({
-        chainId: targetChainId,
-        to: builtTx.to,
-        data: builtTx.data,
-        value: BigInt(builtTx.value || '0'),
-        gas: builtTx.gas_limit ? BigInt(builtTx.gas_limit) : undefined,
-      })
-      setSwapTxHash(hash)
-    } catch (err) {
-      setTxPhase('error')
-      setTxError(err instanceof Error ? err.message.split('\n')[0] : 'Swap failed or rejected')
-    }
+      checkWallet()
+      phase('swapping')
+      return sendTransactionAsync(tx)
+    })
   }
 
   // Empty state if stock only exists on Solana / non-EVM
@@ -592,14 +521,13 @@ export function UniswapSwapWidget({
 
   const badge = quote ? protocolBadgeStyle(quote.source) : null
   const activeChainMeta = chainMeta(selectedDep.chain_id)
-  const needsApproval = Boolean(mounted && isConnected && quote?.approval?.needs_erc20_approval)
-  const needsPermit2 = Boolean(mounted && isConnected && quote?.permit_data)
-  const isBusy =
-    txPhase === 'approving' ||
-    txPhase === 'signing_permit' ||
-    txPhase === 'building_tx' ||
-    txPhase === 'swapping'
-
+  const verifiedRouter = UNISWAP_CONTRACTS_BY_CHAIN[targetChainId].universalRouter
+  const needsPermit2 = Boolean(
+    mounted &&
+      isConnected &&
+      !tokenIn.isNative &&
+      (quote?.permit_data || quote?.approval?.needs_permit2_signature),
+  )
   const effectiveRefPrice = quote?.reference_price_usd ?? referencePriceUsd ?? selectedDep.reference_token_price_usd
   const uniPoolsForDep = pools.filter(
     (p) =>
@@ -608,7 +536,7 @@ export function UniswapSwapWidget({
       p.matched_deployment_ids.includes(selectedDep.id),
   )
 
-  const configuredFeeBps = quote?.interface_fee.bps ?? uniswapConfig?.interface_fee_bps ?? 1
+  const configuredFeeBps = quote ? (quote.interface_fee.active ? quote.interface_fee.bps : 0) : (uniswapConfig?.interface_fee_active ? uniswapConfig.interface_fee_bps : 0)
   const configuredFeePct = `${(configuredFeeBps / 100).toFixed(2).replace(/\.?0+$/, '')}%`
   const feeTokenSymbol =
     quote?.interface_fee.side === 'input' ? tokenIn.symbol : tokenOut.symbol
@@ -620,9 +548,6 @@ export function UniswapSwapWidget({
     setSelectedDepId(depId)
     setForcedPoolId(null)
     onClearForcedPool?.()
-    setTxPhase('idle')
-    setTxError(null)
-    setSwapTxHash(undefined)
   }
 
   return (
@@ -685,13 +610,19 @@ export function UniswapSwapWidget({
             onClick={() => setSettingsOpen((v) => !v)}
             title="Slippage & routing settings"
             className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
-              settingsOpen
-                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
-                : 'border-slate-800 bg-[#0b1117] text-slate-300 hover:border-slate-700 hover:text-white'
+              !slippageValid
+                ? 'border-amber-500/45 bg-amber-500/15 text-amber-200'
+                : settingsOpen
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                  : 'border-slate-800 bg-[#0b1117] text-slate-300 hover:border-slate-700 hover:text-white'
             }`}
           >
             <Settings2 className="h-3.5 w-3.5" />
-            <span className="font-mono">{(slippageBps / 100).toFixed(2).replace(/\.?0+$/, '')}%</span>
+            <span className="font-mono">
+              {slippageValid
+                ? `${(slippageBps / 100).toFixed(2).replace(/\.?0+$/, '')}%`
+                : 'Invalid'}
+            </span>
           </button>
         </div>
       </div>
@@ -707,7 +638,7 @@ export function UniswapSwapWidget({
                   key={bps}
                   type="button"
                   onClick={() => {
-                    setSlippageBps(bps)
+                    setPresetBps(bps)
                     setCustomSlippage('')
                   }}
                   className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition ${
@@ -719,7 +650,13 @@ export function UniswapSwapWidget({
                   {(bps / 100).toFixed(1)}%
                 </button>
               ))}
-              <div className="flex items-center rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5">
+              <div
+                className={`flex items-center rounded-md border px-1.5 py-0.5 ${
+                  !slippageValid
+                    ? 'border-amber-500/60 bg-amber-500/10'
+                    : 'border-slate-700 bg-slate-900'
+                }`}
+              >
                 <input
                   type="text"
                   inputMode="decimal"
@@ -728,10 +665,6 @@ export function UniswapSwapWidget({
                     const v = e.target.value
                     if (v === '' || /^\d*\.?\d*$/.test(v)) {
                       setCustomSlippage(v)
-                      const num = Number(v)
-                      if (Number.isFinite(num) && num >= 0.05 && num <= 25) {
-                        setSlippageBps(Math.round(num * 100))
-                      }
                     }
                   }}
                   placeholder="Custom"
@@ -741,6 +674,12 @@ export function UniswapSwapWidget({
               </div>
             </div>
           </div>
+
+          {!slippageValid && (
+            <p className="text-[11px] text-amber-300">
+              Allowed range: 0.05–25% (up to 2 decimal places). Execution is disabled until corrected.
+            </p>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2">
             <span className="text-slate-400">Router</span>
@@ -846,8 +785,6 @@ export function UniswapSwapWidget({
                 const raw = e.target.value.replace(/,/g, '')
                 if (raw === '' || /^\d*\.?\d*$/.test(raw)) {
                   setAmountInput(raw)
-                  setTxPhase('idle')
-                  setTxError(null)
                 }
               }}
               placeholder="0.00"
@@ -997,7 +934,7 @@ export function UniswapSwapWidget({
           <div className="flex items-center justify-between text-slate-400">
             <span>Min Received (Net)</span>
             <span className="font-mono tabular-nums text-white">
-              {formatTokenUnits(quote.min_amount_out_raw, tokenOut.decimals, 5)} {tokenOut.symbol}
+              {formatTokenUnits(quote.min_amount_out_raw, tokenOut.decimals, tokenOut.decimals)} {tokenOut.symbol}
             </span>
           </div>
 
@@ -1024,6 +961,31 @@ export function UniswapSwapWidget({
               <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-400" />
               <span>
                 {formatBps(quote.price_vs_reference_bps)} from ref ({formatPrice(effectiveRefPrice)}). Verify pool depth.
+              </span>
+            </div>
+          )}
+
+          {/* Permit2 scope & lifetime disclosure before signing */}
+          {needsPermit2 && !needsApproval && (
+            <div className="flex items-start gap-1.5 rounded-lg border border-sky-500/25 bg-sky-500/10 px-2 py-1.5 text-[10px] leading-relaxed text-sky-200">
+              <ShieldCheck className="mt-0.5 h-3 w-3 shrink-0 text-sky-300" />
+              <span>
+                Permit2 signs exact{' '}
+                <span className="font-mono font-semibold text-white">
+                  {formatTokenUnits(quote.amount_in_raw, tokenIn.decimals, tokenIn.decimals)}{' '}
+                  {tokenIn.symbol}
+                </span>{' '}
+                for verified{' '}
+                <a
+                  href={explorerAddressUrl(targetChainId, verifiedRouter)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-mono underline hover:text-white"
+                >
+                  UniversalRouter {shortenAddress(verifiedRouter)}
+                </a>{' '}
+                with a <span className="font-semibold text-white">20-min</span> allowance &amp;
+                signature expiry (attached locally, never sent to server).
               </span>
             </div>
           )}
@@ -1123,6 +1085,22 @@ export function UniswapSwapWidget({
             )}
             Switch to {activeChainMeta.short} ({targetChainId})
           </button>
+        ) : !slippageValid ? (
+          <button
+            type="button"
+            disabled
+            className="w-full rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-sm font-semibold text-amber-200"
+          >
+            Enter 0.05–25% slippage, with up to two decimals
+          </button>
+        ) : !amountPrecise ? (
+          <button
+            type="button"
+            disabled
+            className="w-full rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-sm font-semibold text-amber-200"
+          >
+            Use up to {tokenIn.decimals} decimal places
+          </button>
         ) : !amountInRawBigInt ? (
           <button
             type="button"
@@ -1154,32 +1132,65 @@ export function UniswapSwapWidget({
             disabled
             className="w-full rounded-xl border border-slate-800 bg-slate-900 px-4 py-2.5 text-sm font-semibold text-slate-500"
           >
-            Quote Unavailable
+            {quoteQuery.isError ? 'Quote unavailable · refresh to retry' : 'Waiting for quote…'}
+          </button>
+        ) : !allowanceKnown ? (
+          <button
+            type="button"
+            onClick={() => void quoteQuery.refetch()}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-sm font-semibold text-amber-200 transition hover:bg-amber-500/25"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Allowance unavailable · Retry
+          </button>
+        ) : !uniswapConfig ? (
+          <button
+            type="button"
+            disabled={uniswapConfigQuery.isFetching}
+            onClick={() => void uniswapConfigQuery.refetch()}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-sm font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-60"
+          >
+            {uniswapConfigQuery.isFetching ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Loading Router Config…
+              </>
+            ) : (
+              <>
+                <RefreshCw className="h-3.5 w-3.5" />
+                Router config unavailable · Retry
+              </>
+            )}
           </button>
         ) : needsApproval ? (
           <button
             type="button"
-            disabled={isBusy}
-            onClick={handleApprovePermit2}
+            disabled={isBusy || !uniswapConfig}
+            onClick={() => void submit('approval')}
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-sky-400 disabled:opacity-60"
           >
             {txPhase === 'approving' ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                {approvalTxHash ? 'Confirming Approval…' : 'Approve in Wallet…'}
+                {operation?.hash ? 'Confirming Approval…' : 'Approve in Wallet…'}
+              </>
+            ) : isBusy ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                {operation?.hash ? 'Confirming Pending Tx…' : 'Transaction in Progress…'}
               </>
             ) : (
               <>
                 <ShieldCheck className="h-4 w-4" />
-                Approve {tokenIn.symbol} for Permit2
+                {reset ? 'Reset allowance for' : 'Approve'} {tokenIn.symbol} {reset ? 'to zero' : 'for this trade'}
               </>
             )}
           </button>
         ) : (
           <button
             type="button"
-            disabled={isBusy}
-            onClick={handleExecuteSwap}
+            disabled={isBusy || !uniswapConfig}
+            onClick={() => void submit('swap')}
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
           >
             {txPhase === 'signing_permit' ? (
@@ -1195,7 +1206,17 @@ export function UniswapSwapWidget({
             ) : txPhase === 'swapping' ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                {swapTxHash ? 'Confirming On-Chain…' : 'Confirm in Wallet…'}
+                {operation?.hash ? 'Confirming On-Chain…' : 'Confirm in Wallet…'}
+              </>
+            ) : txPhase === 'approving' ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                {operation?.hash ? 'Confirming Approval…' : 'Approve in Wallet…'}
+              </>
+            ) : isBusy ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Transaction in Progress…
               </>
             ) : (
               <>
@@ -1211,62 +1232,87 @@ export function UniswapSwapWidget({
 
       {/* Transaction Status / Error Feedback */}
       {txError && (
-        <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 p-2.5 text-xs text-rose-200">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
-          <span className="break-words">{txError}</span>
-        </div>
-      )}
-
-      {approvalTxHash && txPhase === 'approving' && (
-        <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 p-2.5 text-xs text-sky-200">
-          <span className="inline-flex items-center gap-1.5">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            Permit2 approval pending…
-          </span>
-          <a
-            href={explorerTxUrl(targetChainId, approvalTxHash)}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 font-mono underline"
-          >
-            {shortenAddress(approvalTxHash)} <ExternalLink className="h-3 w-3" />
-          </a>
-        </div>
-      )}
-
-      {swapTxHash && (
         <div
-          className={`mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border p-2.5 text-xs ${
-            txPhase === 'confirmed'
-              ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-200'
-              : 'border-sky-500/35 bg-sky-500/10 text-sky-200'
+          className={`mt-2.5 flex items-start justify-between gap-2 rounded-xl border p-2.5 text-xs ${
+            confirmationUnavailable
+              ? 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+              : 'border-rose-500/35 bg-rose-500/10 text-rose-200'
           }`}
         >
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            {txPhase === 'confirmed' ? (
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-            ) : (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            )}
-            {txPhase === 'confirmed' ? `Confirmed on ${activeChainMeta.short}` : 'Swap submitted…'}
-          </span>
-          <a
-            href={explorerTxUrl(targetChainId, swapTxHash)}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 font-mono font-semibold underline"
-          >
-            {shortenAddress(swapTxHash)} <ExternalLink className="h-3 w-3" />
-          </a>
+          <div className="flex min-w-0 items-start gap-2">
+            <AlertTriangle
+              className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                confirmationUnavailable ? 'text-amber-400' : 'text-rose-400'
+              }`}
+            />
+            <div className="min-w-0">
+              <span className="break-words">{txError}</span>
+              {confirmationUnavailable && (
+                <span className="mt-0.5 block text-[11px] text-amber-200/80">
+                  Still polling for confirmation. Verify on the explorer before dismissing.
+                </span>
+              )}
+            </div>
+          </div>
+          {(confirmationUnavailable || txPhase === 'error') && (
+            <button
+              type="button"
+              onClick={dismiss}
+              className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                confirmationUnavailable
+                  ? 'border-amber-400/40 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25'
+                  : 'border-rose-400/35 bg-rose-500/15 text-rose-100 hover:bg-rose-500/25'
+              }`}
+            >
+              {confirmationUnavailable ? 'Dismiss & unlock' : 'Dismiss'}
+            </button>
+          )}
         </div>
       )}
 
-      {txPhase === 'submitted_order' && orderId && (
-        <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/12 p-2.5 text-xs text-emerald-200">
-          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-          <span>
-            UniswapX order submitted · <span className="font-mono font-semibold">{shortenAddress(orderId)}</span>
+      {operation?.hash && (
+        <div
+          className={`mt-2 flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
+            txPhase === 'confirmed'
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+              : txPhase === 'error'
+                ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+                : confirmationUnavailable
+                  ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                  : 'border-slate-800 bg-[#0b1117] text-slate-300'
+          }`}
+        >
+          <span className="truncate">
+            {operation.label} ·{' '}
+            {txPhase === 'confirmed'
+              ? 'Confirmed'
+              : txPhase === 'error'
+                ? 'Failed'
+                : confirmationUnavailable
+                  ? 'Confirmation unavailable'
+                  : 'Pending'}
           </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <a
+              href={explorerTxUrl(operation.chainId, operation.hash)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-0.5 font-mono underline hover:text-white"
+            >
+              {shortenAddress(operation.hash)}
+              <ExternalLink className="h-3 w-3" />
+            </a>
+            {txPhase === 'confirmed' && (
+              <button
+                type="button"
+                onClick={dismiss}
+                aria-label="Dismiss transaction status"
+                className="rounded p-0.5 text-emerald-300/80 hover:bg-emerald-500/20 hover:text-white"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
         </div>
       )}
 

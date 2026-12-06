@@ -1,3 +1,4 @@
+import { SwapOperationProvider } from './SwapOperation'
 import { createContext, useContext, useState } from 'react'
 import { WagmiProvider } from 'wagmi'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
@@ -39,7 +40,7 @@ export function Web3Provider({
             closeModal: () => setIsOpen(false),
           }}
         >
-          {children}
+          <SwapOperationProvider>{children}</SwapOperationProvider>
         </WalletModalContext.Provider>
       </QueryClientProvider>
     </WagmiProvider>

@@ -106,6 +106,10 @@ sol! {
         bytes hookData;
     }
 
+    function getPair(address tokenA, address tokenB) external view returns (address);
+    function getPool(address tokenA, address tokenB, uint24 fee) external view returns (address);
+    function fee() external view returns (uint24);
+
     // --- Uniswap v3 QuoterV2 ---
     struct QuoteExactInputSingleParamsV3 {
         address tokenIn;
@@ -346,7 +350,7 @@ impl SwapFeeConfig {
         let recipient = std::env::var("SWAP_FEE_RECIPIENT")
             .ok()
             .and_then(|s| Address::from_str(s.trim()).ok())
-            .filter(|a| !a.is_zero());
+            .filter(|a| !a.is_zero() && *a != ROUTER_ADDRESS_THIS && *a != ROUTER_MSG_SENDER);
         Self { bps, recipient }
     }
 
@@ -384,7 +388,7 @@ pub fn compute_fee_bps(amount: U256, bps: u32) -> U256 {
         return U256::ZERO;
     }
     let clamped = bps.min(MAX_SWAP_FEE_BPS);
-    amount.saturating_mul(U256::from(clamped)) / U256::from(10_000u32)
+    fraction_bps(amount, clamped)
 }
 
 /// Chooses whether to skim the interface fee from input (on Buys paying USDC/USDG/USDT/ETH/BNB)
@@ -443,6 +447,39 @@ pub enum DirectRouteSpec {
         wrap_input: bool,
         unwrap_output: bool,
     },
+}
+
+impl DirectRouteSpec {
+    pub fn validate_tokens(&self, chain: &UniswapChainConfig, token_in: Address, token_out: Address) -> Result<()> {
+        let (first, last, wrap, unwrap) = match self {
+            Self::V4Single { pool_id, pool_key, zero_for_one, wrap_input, unwrap_output, .. } => {
+                let key = PoolKey {
+                    currency0: Address::from_str(&pool_key.currency0)?,
+                    currency1: Address::from_str(&pool_key.currency1)?,
+                    fee: U24::try_from(pool_key.fee).map_err(|_| anyhow!("Invalid pool fee"))?,
+                    tickSpacing: I24::try_from(pool_key.tick_spacing).map_err(|_| anyhow!("Invalid tick spacing"))?,
+                    hooks: Address::from_str(&pool_key.hooks)?,
+                };
+                if keccak256(key.abi_encode()) != B256::from_str(pool_id)? {
+                    return Err(anyhow!("Route pool key does not match pool ID"));
+                }
+                let (a,b) = if *zero_for_one { (key.currency0,key.currency1) } else { (key.currency1,key.currency0) };
+                (a,b,*wrap_input,*unwrap_output)
+            }
+            Self::V2Path { path_tokens, wrap_input, unwrap_output }
+            | Self::V3Path { path_tokens, wrap_input, unwrap_output, .. } => {
+                if path_tokens.len() < 2 { return Err(anyhow!("Empty swap path")); }
+                (Address::from_str(&path_tokens[0])?, Address::from_str(&path_tokens[path_tokens.len()-1])?, *wrap_input, *unwrap_output)
+            }
+        };
+        let matches = |path, selected: Address, convert| {
+            if convert { selected.is_zero() && path == chain.wrapped_native } else { path == selected }
+        };
+        if token_in == token_out || !matches(first,token_in,wrap) || !matches(last,token_out,unwrap) {
+            return Err(anyhow!("Route currencies do not match selected tokens"));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -904,6 +941,37 @@ pub async fn quote_best_onchain(
         token_out
     };
 
+    // A v2/v3 address names one factory pool. Never run the best-route
+    // search for an address pin, even if its quote fails.
+    if let Some(pin) = forced_pool_id.filter(|id| B256::from_str(id.trim()).is_err()) {
+        let address = Address::from_str(pin.trim())?;
+        if address.is_zero() {
+            return Err(anyhow!("Invalid pinned pool address"));
+        }
+        let pair = getPairCall { tokenA: eff_in, tokenB: eff_out };
+        let v2_pair = eth_call_raw(rpc, chain_id, cfg.v2_factory, &pair.abi_encode()).await
+            .ok().and_then(|bytes| getPairCall::abi_decode_returns(&bytes).ok());
+        let candidate = if v2_pair == Some(address) {
+            quote_v2_path(rpc, &cfg, vec![eff_in, eff_out], None, amount_in, wrap_input, unwrap_output).await
+        } else {
+            let raw = eth_call_raw(rpc, chain_id, address, &feeCall {}.abi_encode()).await?;
+            let fee = feeCall::abi_decode_returns(&raw)?;
+            let pool = getPoolCall { tokenA: eff_in, tokenB: eff_out, fee };
+            let raw = eth_call_raw(rpc, chain_id, cfg.v3_factory, &pool.abi_encode()).await?;
+            if getPoolCall::abi_decode_returns(&raw)? != address {
+                return Err(anyhow!("Pinned pool does not match the selected tokens and factory"));
+            }
+            quote_v3_single(rpc, &cfg, eff_in, eff_out, fee.to::<u32>(), amount_in, wrap_input, unwrap_output).await
+        };
+        let mut best = candidate.ok_or_else(|| anyhow!("Pinned pool returned no quote"))?;
+        best.pool_id = Some(format!("{address:#x}"));
+        return Ok(OnchainQuoteResult {
+            candidates: vec![best.clone()], best,
+            universal_router: format!("{:#x}", cfg.universal_router),
+            permit2: format!("{:#x}", cfg.permit2),
+        });
+    }
+
     // 1. Collect candidate Uniswap v4 poolIds (32-byte pool hashes) from DB + optional forced pool
     let mut v4_pool_ids = Vec::new();
     let mut seen_v4 = HashSet::new();
@@ -1128,6 +1196,10 @@ pub async fn check_onchain_approvals(
         });
     }
 
+    if amount_in > U256::from(U160::MAX) {
+        return Err(anyhow!("ERC-20 swap amount exceeds Permit2 uint160 maximum"));
+    }
+
     let calls = vec![
         Call3 {
             target: token_in,
@@ -1169,7 +1241,7 @@ pub async fn check_onchain_approvals(
         .get(1)
         .filter(|r| r.success)
         .and_then(|r| allowance_0Call::abi_decode_returns(&r.returnData).ok())
-        .unwrap_or(U256::ZERO);
+        .ok_or_else(|| anyhow!("ERC-20 allowance unavailable"))?;
 
     let (p2_amount, p2_expiration, p2_nonce) = mc
         .get(2)
@@ -1182,7 +1254,7 @@ pub async fn check_onchain_approvals(
                 ret.nonce.to::<u64>(),
             )
         })
-        .unwrap_or((U256::ZERO, 0, 0));
+        .ok_or_else(|| anyhow!("Permit2 allowance unavailable"))?;
 
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1193,7 +1265,7 @@ pub async fn check_onchain_approvals(
     let erc20_approval_tx = needs_erc20_approval.then(|| {
         let calldata = approveCall {
             spender: cfg.permit2,
-            amount: U256::MAX,
+            amount: if erc20_allowance.is_zero() { amount_in } else { U256::ZERO },
         }
         .abi_encode();
         ApprovalTxData {
@@ -1214,6 +1286,7 @@ pub async fn check_onchain_approvals(
             cfg.universal_router,
             p2_nonce,
             now_secs,
+            amount_in,
         )
     });
 
@@ -1243,11 +1316,10 @@ pub fn build_permit2_typed_data(
     spender: Address,
     nonce: u64,
     now_secs: u64,
+    amount: U256,
 ) -> Value {
-    // Max uint160 (2^160 - 1) matches Uniswap App's 30-day Permit2 allowance UX
-    let max_uint160 = U160::MAX.to_string();
-    let expiration = now_secs.saturating_add(30 * 24 * 60 * 60); // 30 days
-    let sig_deadline = now_secs.saturating_add(30 * 60); // 30 minutes
+    let expiration = now_secs.saturating_add(20 * 60);
+    let sig_deadline = expiration;
 
     json!({
         "domain": {
@@ -1272,7 +1344,7 @@ pub fn build_permit2_typed_data(
         "values": {
             "details": {
                 "token": format!("{token:#x}"),
-                "amount": max_uint160,
+                "amount": amount.to_string(),
                 "expiration": expiration,
                 "nonce": nonce,
             },
@@ -1367,6 +1439,21 @@ pub fn build_universal_router_tx(
     let output_fee =
         fee.filter(|f| f.side == FeeSide::Output && f.bps > 0 && !f.recipient.is_zero());
 
+    // Least gross output whose remainder after a floored fee meets the net minimum.
+    // The final TAKE_ALL or SWEEP still independently enforces the wallet's net floor.
+    let pool_minimum = if let Some(f) = output_fee.filter(|_| !min_amount_out.is_zero()) {
+        let denom = U256::from(10_000u32.checked_sub(f.bps).filter(|v| *v > 0)
+            .ok_or_else(|| anyhow!("Invalid output fee"))?);
+        let bps = U256::from(f.bps);
+        let previous = min_amount_out - U256::from(1u8);
+        let extra = (previous / denom).checked_mul(bps)
+            .and_then(|v| v.checked_add((previous % denom) * bps / denom))
+            .ok_or_else(|| anyhow!("Output fee exceeds uint256"))?;
+        min_amount_out.checked_add(extra).ok_or_else(|| anyhow!("Gross minimum exceeds uint256"))?
+    } else {
+        min_amount_out
+    };
+
     let protocol_label = match route {
         DirectRouteSpec::V4Single {
             pool_key,
@@ -1400,7 +1487,7 @@ pub fn build_universal_router_tx(
 
             let swap_in_u128 = u128::try_from(swap_amount_in)
                 .map_err(|_| anyhow!("Input amount exceeds uint128 max for Uniswap v4"))?;
-            let min_out_u128 = u128::try_from(min_amount_out)
+            let min_out_u128 = u128::try_from(pool_minimum)
                 .map_err(|_| anyhow!("Min output exceeds uint128 max for Uniswap v4"))?;
 
             if *wrap_input {
@@ -1534,7 +1621,7 @@ pub fn build_universal_router_tx(
                 (
                     recipient,
                     swap_amount_in,
-                    min_amount_out,
+                    pool_minimum,
                     encoded_path,
                     payer_is_user,
                     empty_min_hop,
@@ -1616,7 +1703,7 @@ pub fn build_universal_router_tx(
                 (
                     recipient,
                     swap_amount_in,
-                    min_amount_out,
+                    pool_minimum,
                     tokens,
                     payer_is_user,
                     empty_min_hop,
@@ -1683,8 +1770,13 @@ pub fn build_universal_router_tx(
 /// Computes `amount_out * (10_000 - slippage_bps) / 10_000`.
 pub fn apply_slippage_bps(amount_out: U256, slippage_bps: u32) -> U256 {
     let clamped = slippage_bps.min(5_000);
-    let keep = U256::from(10_000u32 - clamped);
-    amount_out.saturating_mul(keep) / U256::from(10_000u32)
+    fraction_bps(amount_out, 10_000 - clamped)
+}
+
+fn fraction_bps(amount: U256, bps: u32) -> U256 {
+    let denominator = U256::from(10_000u32);
+    let bps = U256::from(bps);
+    (amount / denominator) * bps + (amount % denominator) * bps / denominator
 }
 
 /// Optional server-side client for the official Uniswap Trading API
@@ -1973,11 +2065,17 @@ mod tests {
         assert_eq!(tx_out_v4.commands_hex, "0x10");
         let raw_out = hex::decode(tx_out_v4.data.strip_prefix("0x").unwrap()).unwrap();
         let dec_out = executeCall::abi_decode(&raw_out).unwrap();
-        let (v4_acts_out, _) = <(Bytes, Vec<Bytes>)>::abi_decode_params(&dec_out.inputs[0]).unwrap();
+        let (v4_acts_out, params_out) = <(Bytes, Vec<Bytes>)>::abi_decode_params(&dec_out.inputs[0]).unwrap();
         assert_eq!(
             v4_acts_out.as_ref(),
             &[ACTION_SWAP_EXACT_IN_SINGLE, ACTION_SETTLE_ALL, ACTION_TAKE_PORTION, ACTION_TAKE_ALL]
         );
+
+        let swap = ExactInputSingleParamsV4::abi_decode(&params_out[0]).unwrap();
+        let gross = U256::from(swap.amountOutMinimum);
+        let net = |n| n - compute_fee_bps(n, 1);
+        assert!(net(gross) >= U256::from(990_000));
+        assert!(net(gross - U256::from(1)) < U256::from(990_000));
 
         // Output-side 1 bps fee on Sell via v3 (V3_SWAP_EXACT_IN 0x00 + PAY_PORTION 0x06 + SWEEP 0x04)
         let v3_route = DirectRouteSpec::V3Path {
@@ -2060,6 +2158,24 @@ mod tests {
         assert!(quote.candidates.len() >= 2);
         assert!(quote.candidates.iter().any(|c| c.protocol == "uniswap_v4"), "must include live v4 quote");
         assert!(quote.candidates.iter().any(|c| c.protocol == "uniswap_v3"), "must include live v3 quote");
+
+        let cfg = uniswap_chain_config(8453).unwrap();
+        let pair_call = getPairCall { tokenA: cfg.wrapped_native, tokenB: base_usdc };
+        let pool_call = getPoolCall { tokenA: cfg.wrapped_native, tokenB: base_usdc, fee: U24::from(500) };
+        let pair = getPairCall::abi_decode_returns(
+            &eth_call_raw(&rpc, 8453, cfg.v2_factory, &pair_call.abi_encode()).await.unwrap()
+        ).unwrap();
+        let pool = getPoolCall::abi_decode_returns(
+            &eth_call_raw(&rpc, 8453, cfg.v3_factory, &pool_call.abi_encode()).await.unwrap()
+        ).unwrap();
+        for (address, protocol) in [(pair, "uniswap_v2"), (pool, "uniswap_v3")] {
+            let pin = format!("{address:#x}");
+            let pinned = quote_best_onchain(&rpc, 8453, Address::ZERO, base_usdc, eth_in, &[], Some(&pin))
+                .await.expect("A pinned pool must quote only its own route");
+            assert_eq!(pinned.candidates.len(), 1);
+            assert_eq!(pinned.best.protocol, protocol);
+            assert_eq!(pinned.best.pool_id.as_deref(), Some(pin.as_str()));
+        }
 
         // 2. Simulate UniversalRouter v2.1.2 calldata on Base via eth_call for BOTH v4 and v3!
         let deadline = SystemTime::now()

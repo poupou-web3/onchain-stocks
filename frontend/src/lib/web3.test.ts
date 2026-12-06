@@ -40,6 +40,7 @@ describe('web3 & Uniswap chain helpers', () => {
     expect(safeParseUnits('', 18)).toBeNull()
     expect(safeParseUnits('abc', 18)).toBeNull()
 
+    expect(formatTokenUnits('900719925474099312345678', 6, 6)).toBe('900,719,925,474,099,312.345678')
     expect(formatTokenUnits(100_500_000n, 6, 4)).toBe('100.5')
     expect(formatTokenUnits('1000000000000000000', 18, 4)).toBe('1')
   })

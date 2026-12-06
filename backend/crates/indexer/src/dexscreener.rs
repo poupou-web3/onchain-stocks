@@ -1,4 +1,5 @@
 use crate::geckoterminal::discover_geckoterminal_pools;
+use crate::saucerswap::discover_saucerswap_pools;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use reqwest::{Client, StatusCode};
@@ -180,6 +181,9 @@ fn classify_pair(
             | "TON"
             | "PTON"
             | "GRAM"
+            | "HBAR"
+            | "WHBAR"
+            | "SAUCE"
     ) {
         return ("crypto", false, None);
     }
@@ -341,6 +345,53 @@ pub async fn sync_dex_pools(
                 }
             }
             (gt.pairs, gt.truncated_deps, gt.complete)
+        } else if chain.dex_data_source == "saucerswap" {
+            // Hybrid Hedera discovery: query DEX Screener first (gives 24h volume/txns for indexed
+            // pools), then merge direct SaucerSwap V1+V2 API pools so newly created/low-TVL HTS
+            // stock pools (e.g., HBAR/NVDA) are always observed.
+            let mut dedup_pairs: HashMap<String, DexPair> = HashMap::new();
+            let mut failed_ds_batches = 0usize;
+
+            for chunk in sorted_addrs.chunks(30) {
+                let url = format!(
+                    "https://api.dexscreener.com/tokens/v1/{}/{}",
+                    chain.dex_chain_id,
+                    chunk.join(",")
+                );
+                if let Some(pairs) = fetch_json_with_retry(http, &url).await {
+                    for p in pairs {
+                        if !p.chain_id.eq_ignore_ascii_case(&chain.dex_chain_id) {
+                            continue;
+                        }
+                        let pair_key = norm_addr(&chain.architecture, &p.pair_address);
+                        dedup_pairs.insert(pair_key, p);
+                    }
+                } else {
+                    failed_ds_batches += 1;
+                }
+                tokio::time::sleep(Duration::from_millis(160)).await;
+            }
+
+            let (saucer_pairs, saucer_complete) =
+                discover_saucerswap_pools(http, &tracked_addrs).await;
+            for (pair_key, p) in saucer_pairs {
+                dedup_pairs.entry(pair_key).or_insert(p);
+            }
+
+            let complete = failed_ds_batches == 0 && saucer_complete;
+            if !complete {
+                warn!(
+                    chain = %chain.chain_id,
+                    failed_ds_batches,
+                    saucer_complete,
+                    "Incomplete Hedera DEX sync; keeping previously observed pools"
+                );
+                report.incomplete_chains.push(chain.chain_id.clone());
+                if dedup_pairs.is_empty() {
+                    continue;
+                }
+            }
+            (dedup_pairs, HashSet::new(), complete)
         } else {
             // Step 1: Batch discovery (30 addresses per DEX Screener /tokens/v1 call)
             let mut active_addrs: HashSet<String> = HashSet::new();

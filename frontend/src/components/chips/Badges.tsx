@@ -95,6 +95,15 @@ export const CHAIN_META: Record<
     pill: 'bg-blue-500/15 text-blue-300 border-blue-500/30',
     text: 'text-blue-300',
   },
+  hedera: {
+    name: 'Hedera',
+    short: 'Hedera',
+    stable: 'USDC',
+    dot: 'bg-lime-400',
+    bar: 'bg-lime-400',
+    pill: 'bg-lime-500/15 text-lime-300 border-lime-500/30',
+    text: 'text-lime-300',
+  },
 }
 
 export const PROVIDER_SHORT_NAMES: Record<string, string> = {
@@ -104,6 +113,7 @@ export const PROVIDER_SHORT_NAMES: Record<string, string> = {
   xstocks: 'xStocks',
   ondo: 'Ondo',
   backpack: 'Backpack',
+  sodax: 'SODAX',
   swarmx: 'SwarmX',
 }
 

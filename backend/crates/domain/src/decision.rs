@@ -341,6 +341,12 @@ pub fn evaluate_routes(
                         .to_string(),
                 );
             }
+            if iss.id == "sodax" {
+                warnings.push(
+                    "Hedera SODAX spoke: bridged HTS representation of Robinhood Stock Tokens settled via HashPack × SODAX cross-chain intent routing; native Hedera AMM depth is minimal."
+                        .to_string(),
+                );
+            }
             if iss.id == "dinari" {
                 if let Some(mcap) = dep.implied_market_cap_usd {
                     if mcap < 50_000.0 {

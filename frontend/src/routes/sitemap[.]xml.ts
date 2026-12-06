@@ -17,6 +17,7 @@ export const Route = createFileRoute('/sitemap.xml')({
           'ink',
           'hyperevm',
           'ton',
+          'hedera',
         ]
         let tickers: Array<{ ticker: string; updated_at: string }> = []
         try {

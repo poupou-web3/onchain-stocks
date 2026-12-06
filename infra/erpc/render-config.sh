@@ -133,6 +133,19 @@ projects:
             backoffMaxDelay: 2s
             backoffFactor: 2
             jitter: 100ms
+      - architecture: evm
+        evm:
+          chainId: 295
+        alias: hedera
+        failsafe:
+          timeout:
+            duration: 15s
+          retry:
+            maxAttempts: 3
+            delay: 250ms
+            backoffMaxDelay: 2s
+            backoffFactor: 2
+            jitter: 100ms
 EOF
 
 if [ -n "${ALCHEMY_API_KEY:-}" ] || [ -n "${DRPC_API_KEY:-}" ]; then
@@ -211,6 +224,14 @@ if [ -n "${HYPEREVM_CUSTOM_RPC_URL:-}" ]; then
         endpoint: ${HYPEREVM_CUSTOM_RPC_URL}
         evm:
           chainId: 999
+EOF
+fi
+if [ -n "${HEDERA_CUSTOM_RPC_URL:-}" ]; then
+  cat <<EOF >> "$CONFIG_TMP"
+      - id: hedera-custom
+        endpoint: ${HEDERA_CUSTOM_RPC_URL}
+        evm:
+          chainId: 295
 EOF
 fi
 
@@ -316,6 +337,16 @@ cat <<EOF >> "$CONFIG_TMP"
         endpoint: https://hyperliquid.drpc.org
         evm:
           chainId: 999
+
+      # Hedera Mainnet (295)
+      - id: hedera-hashio-public
+        endpoint: https://mainnet.hashio.io/api
+        evm:
+          chainId: 295
+      - id: hedera-thirdweb-public
+        endpoint: https://295.rpc.thirdweb.com
+        evm:
+          chainId: 295
 EOF
 
 # The host directory is private. The unprivileged container user reads only the mounted file.

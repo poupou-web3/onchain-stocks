@@ -16,6 +16,7 @@ const CHAIN_SLUGS = [
   'ink',
   'hyperevm',
   'ton',
+  'hedera',
 ] as const
 const PAGE_STEP = 50
 
@@ -340,7 +341,9 @@ function ChainDetailPage() {
                       >
                         {p.pair_url.includes('geckoterminal.com')
                           ? 'GeckoTerminal'
-                          : 'DEX Screener'}{' '}
+                          : p.pair_url.includes('hashscan.io')
+                            ? 'HashScan'
+                            : 'DEX Screener'}{' '}
                         <ExternalLink className="h-3 w-3" />
                       </a>
                     </td>

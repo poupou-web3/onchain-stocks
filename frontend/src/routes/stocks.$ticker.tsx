@@ -407,7 +407,7 @@ function StockDetailPage() {
                   const isExpanded = expandedDepId === dep.id
                   const isEvm = dep.chain_id in CHAIN_SLUG_TO_EVM_ID && dep.status !== 'terminated'
                   const explorerUrl =
-                    dep.chain_id === 'solana'
+                    dep.chain_id === 'solana' || dep.chain_id === 'hedera'
                       ? `${dep.chain_explorer_base_url}/token/${dep.contract_address}`
                       : dep.chain_id === 'ton'
                         ? `${dep.chain_explorer_base_url}/${dep.contract_address}`

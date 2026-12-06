@@ -20,9 +20,9 @@ enum Command {
     SyncCatalogs,
     /// Sync only Multicall3 on-chain supply & ERC-8056 multipliers
     SyncOnchain,
-    /// Sync only DEX all-pairs pools (DEX Screener + GeckoTerminal + on-chain pool fees)
+    /// Sync only DEX all-pairs pools (DEX Screener + GeckoTerminal + SaucerSwap + on-chain pool fees)
     SyncDex {
-        /// Optional chain slug filter (e.g. solana, base, robinhood, ethereum, bsc, xlayer, ink, hyperevm, ton)
+        /// Optional chain slug filter (e.g. solana, base, robinhood, ethereum, bsc, xlayer, ink, hyperevm, ton, hedera)
         #[arg(long)]
         chain: Option<String>,
     },

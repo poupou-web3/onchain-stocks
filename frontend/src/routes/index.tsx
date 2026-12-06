@@ -22,6 +22,7 @@ const PROVIDERS = [
   { id: 'xstocks', label: 'xStocks' },
   { id: 'ondo', label: 'Ondo' },
   { id: 'dinari', label: 'Dinari' },
+  { id: 'sodax', label: 'SODAX' },
 ]
 
 export const Route = createFileRoute('/')({
@@ -34,16 +35,16 @@ export const Route = createFileRoute('/')({
   },
   head: () =>
     buildSeoHead({
-      title: 'Tokenized Stocks Explorer — Base, Robinhood, Solana, X Layer, Ink & More',
+      title: 'Tokenized Stocks Explorer — Base, Robinhood, Solana, X Layer, Ink, Hedera & More',
       description:
-        'Compare tokenized stocks per Provider × Chain venue across Base, Robinhood Chain, Solana, Ethereum, BSC, X Layer (OKX), Ink (Kraken), HyperEVM, and TON: non-blended TVL, 24h DEX volume, all trading pairs, pool fees, and dividend rules.',
+        'Compare tokenized stocks per Provider × Chain venue across Base, Robinhood Chain, Solana, Ethereum, BSC, X Layer (OKX), Ink (Kraken), HyperEVM, TON, and Hedera: non-blended TVL, 24h DEX volume, all trading pairs, pool fees, and dividend rules.',
       path: '/',
       jsonLd: {
         '@context': 'https://schema.org',
         '@type': 'Dataset',
         name: 'Multi-Chain Tokenized Stocks Liquidity & Dividend Dataset',
         description:
-          'Live Provider × Chain liquidity, on-chain supply, ERC-8056, ERC-4626 & Token-2022 multipliers, and all observed DEX pairs across Base, Robinhood Chain, Solana, Ethereum, BSC, X Layer, Ink, HyperEVM, and TON.',
+          'Live Provider × Chain liquidity, on-chain supply, ERC-8056, ERC-4626, HTS & Token-2022 multipliers, and all observed DEX pairs across Base, Robinhood Chain, Solana, Ethereum, BSC, X Layer, Ink, HyperEVM, TON, and Hedera.',
       },
     }),
   component: ExplorerPage,
@@ -130,7 +131,7 @@ function ExplorerPage() {
             Tokenized Stocks
           </h1>
           <span className="text-xs text-slate-500">
-            Non-blended liquidity per Provider × Chain · 9 chains
+            Non-blended liquidity per Provider × Chain · 10 chains
           </span>
         </div>
         <div className="shrink-0 font-mono text-xs text-slate-500">

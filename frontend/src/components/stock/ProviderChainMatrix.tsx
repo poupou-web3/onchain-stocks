@@ -12,6 +12,7 @@ const CHAIN_ORDER = [
   'ink',
   'hyperevm',
   'ton',
+  'hedera',
 ]
 
 export function ProviderChainMatrix({

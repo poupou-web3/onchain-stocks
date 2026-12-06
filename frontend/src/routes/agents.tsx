@@ -235,7 +235,7 @@ export function AgentsHubPage() {
 
       {/* TAB 1: AI CONNECTORS (MCP) */}
       {activeTab === 'connectors' && (
-        <div className="grid gap-4 lg:grid-cols-12">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-12">
           <section className="space-y-4 rounded-2xl border border-slate-800/80 bg-[#101822] p-4 lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>

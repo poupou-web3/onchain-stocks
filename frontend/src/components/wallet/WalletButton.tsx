@@ -8,16 +8,7 @@ import {
   useDisconnect,
   useSwitchChain,
 } from 'wagmi'
-import {
-  AlertTriangle,
-  Check,
-  ChevronDown,
-  Copy,
-  ExternalLink,
-  LogOut,
-  Wallet,
-  X,
-} from 'lucide-react'
+import { Check, ChevronDown, Copy, ExternalLink, LogOut, Wallet, X } from 'lucide-react'
 import { shortenAddress } from '~/lib/format'
 import {
   EVM_ID_TO_CHAIN_SLUG,
@@ -28,10 +19,11 @@ import {
   robinhoodChain,
   type SupportedEvmChainId,
 } from '~/lib/web3'
-import { chainMeta } from '~/components/chips/Badges'
+import { chain } from '~/lib/chains'
+import { ChainDot, WarnIcon } from '~/components/ui/primitives'
 import { useWalletModal } from './Web3Provider'
 
-export function WalletButton() {
+export function WalletButton({ compact = false }: { compact?: boolean }) {
   const [mounted, setMounted] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -53,9 +45,7 @@ export function WalletButton() {
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false)
-      }
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false)
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -100,10 +90,9 @@ export function WalletButton() {
         <button
           type="button"
           onClick={openModal}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 transition hover:border-emerald-400/55 hover:bg-emerald-500/20"
+          className={`h-9 shrink-0 rounded-lg border-0 bg-ink text-[13px] font-semibold text-canvas transition-colors hover:bg-white ${compact ? 'px-3' : 'px-4'}`}
         >
-          <Wallet className="h-3.5 w-3.5" />
-          <span>Connect</span>
+          {compact ? 'Connect' : 'Connect wallet'}
         </button>
         {modalOpen && <ConnectWalletModal onClose={closeModal} />}
       </>
@@ -112,73 +101,58 @@ export function WalletButton() {
 
   const supported = isSupportedEvmChainId(chainId)
   const activeSlug = supported ? EVM_ID_TO_CHAIN_SLUG[chainId] : null
-  const activeMeta = activeSlug ? chainMeta(activeSlug) : null
 
   return (
     <div ref={menuRef} className="relative">
       <button
         type="button"
         onClick={() => setMenuOpen((v) => !v)}
-        className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition sm:px-3 ${
-          supported
-            ? 'border-slate-700 bg-slate-900/95 text-slate-100 hover:border-slate-600'
-            : 'border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+        aria-expanded={menuOpen}
+        className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-[13px] font-medium ${
+          supported ? 'border-strong bg-surface text-ink hover:border-focus' : 'border-warn-line bg-warn-bg text-warn'
         }`}
       >
-        {supported && activeMeta ? (
+        {supported && activeSlug ? (
           <span className="inline-flex items-center gap-1.5">
-            <span className={`h-2 w-2 rounded-full ${activeMeta.dot}`} />
-            <span className="hidden text-slate-300 lg:inline">{activeMeta.short}</span>
+            <ChainDot id={activeSlug} size={8} />
+            <span className="hidden text-dim lg:inline">{chain(activeSlug).short}</span>
           </span>
         ) : (
-          <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+          <WarnIcon />
         )}
-
-        <span className="font-mono text-xs font-semibold text-white">
-          {shortenAddress(address)}
-        </span>
-        <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+        <span className="font-mono text-xs font-medium">{shortenAddress(address)}</span>
+        <ChevronDown className="h-3.5 w-3.5 text-muted" />
       </button>
 
       {menuOpen && (
-        <div className="absolute right-0 mt-2 w-72 overflow-hidden rounded-2xl border border-slate-700/80 bg-[#101822] shadow-2xl z-50">
-          {/* Account Header */}
-          <div className="border-b border-slate-800 px-4 py-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                {connector?.name || 'Connected Wallet'}
-              </span>
+        <div className="absolute right-0 z-50 mt-2 w-72 overflow-hidden rounded-xl border border-pop-line bg-pop shadow-[0_16px_40px_rgba(0,0,0,0.5)]">
+          <div className="border-b border-row px-4 py-3">
+            <div className="flex items-center justify-between gap-2 text-xs text-muted">
+              <span>{connector?.name || 'Connected wallet'}</span>
               {nativeBalance && (
-                <span className="font-mono text-xs text-emerald-300 tabular-nums">
-                  {formatTokenUnits(nativeBalance.value, nativeBalance.decimals, 4)}{' '}
-                  {nativeBalance.symbol}
+                <span className="num text-dim">
+                  {formatTokenUnits(nativeBalance.value, nativeBalance.decimals, 4)} {nativeBalance.symbol}
                 </span>
               )}
             </div>
             <div className="mt-1.5 flex items-center justify-between gap-2">
-              <span className="font-mono text-sm font-bold text-white">
-                {shortenAddress(address)}
-              </span>
+              <span className="font-mono text-sm font-medium text-ink">{shortenAddress(address)}</span>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={copyAddress}
-                  title="Copy wallet address"
-                  className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+                  aria-label="Copy wallet address"
+                  className="rounded-md p-1.5 text-muted hover:bg-chip hover:text-ink"
                 >
-                  {copied ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
+                  {copied ? <Check className="h-3.5 w-3.5 text-up" /> : <Copy className="h-3.5 w-3.5" />}
                 </button>
                 {supported && (
                   <a
                     href={explorerAddressUrl(chainId, address)}
                     target="_blank"
                     rel="noreferrer"
-                    title="View on block explorer"
-                    className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+                    aria-label="View on block explorer"
+                    className="rounded-md p-1.5 text-muted hover:bg-chip hover:text-ink"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                   </a>
@@ -187,18 +161,15 @@ export function WalletButton() {
             </div>
           </div>
 
-          {/* Network Switcher */}
-          <div className="border-b border-slate-800 p-3">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                Switch Trading Network
-              </span>
-              {isSwitching && <span className="text-[10px] text-sky-300">Switching…</span>}
+          <div className="border-b border-row p-3">
+            <div className="mb-2 flex items-center justify-between text-xs text-muted">
+              <span>Network</span>
+              {isSwitching && <span className="text-dim">Switching…</span>}
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               {SUPPORTED_EVM_CHAINS.map((c) => {
                 const slug = EVM_ID_TO_CHAIN_SLUG[c.id]
-                const m = chainMeta(slug)
+                const m = chain(slug)
                 const isActive = chainId === c.id
                 return (
                   <button
@@ -206,29 +177,23 @@ export function WalletButton() {
                     type="button"
                     disabled={isSwitching}
                     onClick={() => handleSwitchChain(c.id)}
-                    className={`flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-2 text-left text-xs font-medium transition ${
+                    aria-pressed={isActive}
+                    className="flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs font-medium"
+                    style={
                       isActive
-                        ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200'
-                        : 'border-slate-800 bg-[#0b1117] text-slate-300 hover:border-slate-700 hover:text-white'
-                    }`}
+                        ? { background: m.tint, borderColor: m.tintLine, color: m.light }
+                        : { borderColor: '#232A35', color: '#E8ECF1' }
+                    }
                   >
-                    <span className="inline-flex items-center gap-1.5 truncate">
-                      <span className={`h-2 w-2 shrink-0 rounded-full ${m.dot}`} />
-                      <span className="truncate">{m.short}</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-slate-500">{c.id}</span>
+                    <ChainDot id={slug} />
+                    {m.short}
                   </button>
                 )
               })}
             </div>
-            {switchError && (
-              <p className="mt-2 text-[11px] text-amber-300">
-                {switchError.message.split('\n')[0]}
-              </p>
-            )}
+            {switchError && <p className="mt-2 text-xs text-warn">{switchError.message.split('\n')[0]}</p>}
           </div>
 
-          {/* Disconnect */}
           <div className="p-2">
             <button
               type="button"
@@ -236,10 +201,10 @@ export function WalletButton() {
                 disconnect()
                 setMenuOpen(false)
               }}
-              className="flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-rose-300 transition hover:bg-rose-500/10"
+              className="flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-down hover:bg-down-bg"
             >
               <LogOut className="h-3.5 w-3.5" />
-              Disconnect Wallet
+              Disconnect
             </button>
           </div>
         </div>
@@ -253,53 +218,44 @@ export function WalletButton() {
 function ConnectWalletModal({ onClose }: { onClose: () => void }) {
   const connectors = useConnectors()
   const { connect, isPending, error } = useConnect({
-    mutation: {
-      onSuccess: () => onClose(),
-    },
+    mutation: { onSuccess: () => onClose() },
   })
 
   if (typeof document === 'undefined') return null
 
-  // Deduplicate generic 'injected' connector when specific EIP-6963 wallets are detected
+  // Hide the generic injected connector when EIP-6963 wallets are detected.
   const eip6963Connectors = connectors.filter((c) => c.id !== 'injected')
-  const displayConnectors =
-    eip6963Connectors.length > 0 ? eip6963Connectors : connectors
+  const displayConnectors = eip6963Connectors.length > 0 ? eip6963Connectors : connectors
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-      onClick={onClose}
-    >
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Connect EVM Wallet"
-        className="flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-[#101822] shadow-2xl"
+        aria-labelledby="connect-wallet-title"
+        className="flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-[14px] border border-line bg-surface shadow-[0_16px_40px_rgba(0,0,0,0.5)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/15 text-emerald-300">
-              <Wallet className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold text-white">Connect EVM Wallet</h2>
-              <p className="text-[11px] text-slate-400">
-                Trade tokenized stocks via Uniswap v4, v3 &amp; Trading API
-              </p>
-            </div>
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-row px-5 py-4">
+          <div>
+            <h2 id="connect-wallet-title" className="m-0 text-base font-semibold">
+              Connect an EVM wallet
+            </h2>
+            <p className="mt-1 text-[13px] text-dim">
+              Swaps on Base, Robinhood Chain, Ethereum and BSC go through the official Uniswap contracts. Your wallet
+              signs every trade.
+            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close wallet modal"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            aria-label="Close"
+            className="rounded-md p-1.5 text-muted hover:bg-chip hover:text-ink"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Scrollable wallet list so many EIP-6963 extensions never overflow the viewport */}
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-5 py-4">
           {displayConnectors.map((connector) => (
             <button
@@ -307,59 +263,49 @@ function ConnectWalletModal({ onClose }: { onClose: () => void }) {
               type="button"
               disabled={isPending}
               onClick={() => connect({ connector })}
-              className="flex w-full items-center justify-between rounded-xl border border-slate-800 bg-[#0b1117] px-4 py-3 text-left transition hover:border-emerald-500/40 hover:bg-slate-900 disabled:opacity-50"
+              className="flex w-full items-center justify-between gap-3 rounded-[10px] border border-edge bg-canvas px-4 py-3 text-left hover:border-focus disabled:opacity-50"
             >
-              <div className="flex min-w-0 items-center gap-3">
+              <span className="flex min-w-0 items-center gap-3">
                 {connector.icon ? (
-                  <img
-                    src={connector.icon}
-                    alt={connector.name}
-                    className="h-7 w-7 shrink-0 rounded-lg object-contain"
-                  />
+                  <img src={connector.icon} alt="" className="h-7 w-7 shrink-0 rounded-md object-contain" />
                 ) : (
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-300">
+                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md border border-strong text-dim">
                     <Wallet className="h-4 w-4" />
-                  </div>
+                  </span>
                 )}
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-semibold text-white">
-                    {connector.id === 'injected' ? 'Browser Wallet (Injected)' : connector.name}
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    {connector.id === 'injected'
-                      ? 'MetaMask, Rabby, Coinbase Wallet, Phantom EVM'
-                      : 'Detected via EIP-6963'}
-                  </div>
-                </div>
-              </div>
-              <span className="ml-2 shrink-0 rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[10px] font-medium text-slate-300">
-                {isPending ? 'Connecting…' : 'Connect'}
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-semibold">
+                    {connector.id === 'injected' ? 'Browser wallet' : connector.name}
+                  </span>
+                  <span className="block text-xs text-muted">
+                    {connector.id === 'injected' ? 'MetaMask, Rabby, Coinbase Wallet, Phantom (EVM)' : 'Detected in this browser'}
+                  </span>
+                </span>
               </span>
+              <span className="shrink-0 text-xs font-medium text-dim">{isPending ? 'Connecting…' : 'Connect'}</span>
             </button>
           ))}
 
           {error && (
-            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+            <div className="rounded-lg border border-[#4A1E22] bg-down-bg px-3.5 py-2.5 text-xs text-down">
               {error.message.includes('Provider not found')
-                ? 'No EVM browser wallet extension detected. Install MetaMask, Rabby, or Coinbase Wallet and refresh.'
+                ? 'No EVM wallet extension found. Install MetaMask, Rabby or Coinbase Wallet, then reload.'
                 : error.message.split('\n')[0]}
             </div>
           )}
         </div>
 
-        {/* Fixed Modal Footer */}
-        <div className="shrink-0 border-t border-slate-800/80 bg-[#0d141c] px-5 py-3 text-center text-[11px] text-slate-400">
-          Supports{' '}
-          {SUPPORTED_EVM_CHAINS.map((c, idx) => {
-            const m = chainMeta(EVM_ID_TO_CHAIN_SLUG[c.id])
+        <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t border-row px-5 py-3 text-xs text-muted">
+          {SUPPORTED_EVM_CHAINS.map((c) => {
+            const slug = EVM_ID_TO_CHAIN_SLUG[c.id]
             return (
-              <span key={c.id}>
-                {idx > 0 ? ' · ' : ''}
-                <span className={m.text}>{m.short}</span>
+              <span key={c.id} className="inline-flex items-center gap-1.5">
+                <ChainDot id={slug} />
+                <span style={{ color: chain(slug).light }}>{chain(slug).short}</span>
               </span>
             )
-          })}{' '}
-          via Uniswap Universal Router
+          })}
+          <span>· Solana trades open in Jupiter</span>
         </div>
       </div>
     </div>,

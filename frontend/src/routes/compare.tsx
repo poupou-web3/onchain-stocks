@@ -1,362 +1,475 @@
-import { useEffect, useState } from 'react'
-import { createFileRoute, Link } from '@tanstack/react-router'
+import { useState, type ReactNode } from 'react'
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { Plus, Star, X } from 'lucide-react'
-import { fetchCompare } from '~/lib/api'
-import type { CompareResponse } from '~/lib/types'
+import { chain, sortChainIds, swapStatusLabel } from '~/lib/chains'
 import { formatUsd } from '~/lib/format'
-import { buildSeoHead } from '~/lib/seo'
-import { computeWatchlistVerdict, recommendVenueForStock, useFavorites } from '~/lib/favorites'
-import {
-  ChainBadge,
-  chainMeta,
-  DividendChip,
-  shortProviderName,
-  StockAvatar,
-} from '~/components/chips/Badges'
-import { WatchlistVerdictCard } from '~/components/explorer/WatchlistVerdictCard'
+import { issuerName } from '~/lib/issuers'
+import { activeChains, deepestChain, marketQuery, type MarketIndex, type MarketStock } from '~/lib/market'
+import { buildSeoHead, faqJsonLd, seoUsd } from '~/lib/seo'
+import { StockAvatar } from '~/components/chips/Badges'
+import { listJoin, pct, StatusPill } from '~/components/ui/primitives'
 
-const COMPARE_CHAINS = [
-  'base',
-  'robinhood',
-  'solana',
-  'ethereum',
-  'bsc',
-  'xlayer',
-  'ink',
-  'hyperevm',
-  'ton',
-  'hedera',
-] as const
-const BASKET_LIMIT = 25
-const DEFAULT_TICKERS = ['AAPL', 'NVDA', 'META', 'TSLA', 'NKE']
-
-function basketTickers(value: string) {
-  return [...new Set(value.trim().toUpperCase().split(/[\s,]+/).filter(Boolean))]
+interface CompareSearch {
+  chains?: string
 }
 
-const PRESETS = [
-  { label: 'Mag 7', tickers: ['AAPL', 'MSFT', 'NVDA', 'GOOGL', 'AMZN', 'META', 'TSLA'] },
-  { label: 'Dividends', tickers: ['AAPL', 'NKE', 'MSFT', 'JNJ', 'XOM', 'KO'] },
-  { label: 'Crypto & ETFs', tickers: ['MSTR', 'COIN', 'CRCL', 'SPY', 'QQQ'] },
-]
+const MAX = 5
+
+function parseChains(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined
+  const ids = v
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => /^[a-z0-9-]+$/.test(s))
+  return ids.length ? [...new Set(ids)].slice(0, MAX).join(',') : undefined
+}
+
+function defaultPick(index: MarketIndex): string[] {
+  return [...activeChains(index)].sort((a, b) => b.tvl - a.tvl).slice(0, 3).map((c) => c.id)
+}
+
+function resolvePick(index: MarketIndex, raw?: string): string[] {
+  const live = new Set(activeChains(index).map((c) => c.id))
+  const ids = (raw ?? '').split(',').filter((id) => live.has(id))
+  return sortChainIds(ids.length >= 2 ? ids : defaultPick(index))
+}
+
+function topStocks(index: MarketIndex, n: number): MarketStock[] {
+  return [...index.stocks].sort((a, b) => b.tvl - a.tvl).slice(0, n)
+}
+
+function compareFaq(index: MarketIndex) {
+  const chains = activeChains(index)
+  const ids = chains.map((c) => c.id)
+  const top = topStocks(index, 10)
+  const wins: Record<string, string[]> = {}
+  for (const s of top) {
+    const d = deepestChain(s, ids)
+    if (d.best) (wins[d.best] ??= []).push(s.ticker)
+  }
+  const ranked = Object.entries(wins).sort((a, b) => b[1].length - a[1].length)
+  const tvl = chains.reduce((s, c) => s + c.tvl, 0)
+  const byTurnover = [...chains].filter((c) => c.tvl > 0).sort((a, b) => b.vol / b.tvl - a.vol / a.tvl)
+  return [
+    {
+      q: 'Which chain is deepest for the largest tokenized stocks?',
+      a: ranked.length
+        ? `Of the 10 largest tokenized stocks by liquidity, ${listJoin(ranked.map(([id, t]) => `${chain(id).name} is deepest for ${t.length} (${t.join(', ')})`))}.`
+        : 'No chain holds pools for the largest stocks yet.',
+    },
+    {
+      q: 'Which chain has the most active tokenized stock trading?',
+      a: byTurnover[0]
+        ? `${chain(byTurnover[0].id).name}: its pools traded ${(byTurnover[0].vol / byTurnover[0].tvl).toFixed(2)}× their liquidity in the last 24 hours (${seoUsd(byTurnover[0].vol)} on ${seoUsd(byTurnover[0].tvl)}). Across all ${chains.length} chains, ${seoUsd(tvl)} of liquidity sits in tokenized-stock pools.`
+        : 'Not enough data yet.',
+    },
+  ]
+}
 
 export const Route = createFileRoute('/compare')({
-  validateSearch: (search: Record<string, unknown>) => ({
-    tickers: typeof search.tickers === 'string' ? search.tickers : undefined,
-  }),
-  loaderDeps: ({ search }) => ({ tickers: search.tickers }),
-  loader: async ({ deps }) => {
-    const parsed = basketTickers(deps.tickers ?? '')
-    return fetchCompare((parsed.length ? parsed : DEFAULT_TICKERS).slice(0, BASKET_LIMIT), 25_000)
+  validateSearch: (s: Record<string, unknown>): CompareSearch => ({ chains: parseChains(s.chains) }),
+  loader: async ({ context }) => {
+    await context.queryClient.ensureQueryData(marketQuery)
   },
-  head: () =>
-    buildSeoHead({
-      title: 'Compare Stock Baskets Across 10 Chains',
-      description:
-        'Compare multi-stock baskets across Base, Robinhood Chain, Solana, Ethereum, BNB Chain, X Layer, Ink, HyperEVM, TON, and Hedera: non-blended single-provider TVL, 24h DEX volume, weakest-link liquidity bottleneck, and dividend mechanics.',
+  head: ({ match }) => {
+    const index = match.context.queryClient.getQueryData(marketQuery.queryKey)
+    return buildSeoHead({
+      title: 'Compare chains for tokenized stocks: liquidity, volume and issuers',
+      description: index
+        ? `Put up to five chains side by side: TVL, 24h volume, turnover, pools, issuers and which chain is deepest for each large stock. ${compareFaq(index)[0].a}`
+        : 'Put up to five chains side by side: TVL, 24h volume, turnover, pools, issuers and which chain is deepest for each stock.',
       path: '/compare',
-    }),
+      breadcrumbs: [{ name: 'Compare chains', path: '/compare' }],
+      jsonLd: index ? [faqJsonLd(compareFaq(index))] : undefined,
+    })
+  },
   component: ComparePage,
 })
 
-function ComparePage() {
-  const initial = Route.useLoaderData()
-  const search = Route.useSearch()
-  const { favorites, count: favCount, setFavorites } = useFavorites()
-  const [tickers, setTickers] = useState(initial.requested_tickers)
-  const [input, setInput] = useState('')
-  const [limitHit, setLimitHit] = useState(
-    () => basketTickers(search.tickers ?? '').length > BASKET_LIMIT,
+function Bar({ value, max, color }: { value: number; max: number; color: string }) {
+  return (
+    <div className="mt-2 h-[5px] overflow-hidden rounded-full bg-row">
+      <div className="h-full" style={{ width: `${max > 0 ? (value / max) * 100 : 0}%`, background: color }} />
+    </div>
   )
-  const [orderSizeInput, setOrderSizeInput] = useState('25000')
-  const parsedOrderSize = Number(orderSizeInput)
-  const orderSize =
-    orderSizeInput.trim() !== '' && Number.isFinite(parsedOrderSize) && parsedOrderSize >= 0
-      ? parsedOrderSize
-      : 0
+}
 
-  useEffect(() => {
-    setTickers(initial.requested_tickers)
-    setLimitHit(basketTickers(search.tickers ?? '').length > BASKET_LIMIT)
-  }, [initial.requested_tickers, search.tickers])
+function ComparePage() {
+  const search = Route.useSearch()
+  const navigate = useNavigate({ from: '/compare' })
+  const { data: index } = useQuery(marketQuery)
+  const [hint, setHint] = useState('')
+  if (!index) return null
 
-  const { data } = useQuery({
-    queryKey: ['compare', tickers.join(','), orderSize],
-    queryFn: () => fetchCompare(tickers, orderSize),
-    initialData:
-      tickers.join(',') === initial.requested_tickers.join(',') && orderSize === 25_000
-        ? initial
-        : undefined,
-    placeholderData: (prev) => prev ?? initial,
-    enabled: tickers.length > 0,
-  })
-
-  const active: CompareResponse = tickers.length
-    ? (data ?? initial)
-    : {
-        requested_tickers: [],
-        missing_tickers: [],
-        order_size_usd: orderSize,
-        equal_weight_per_stock_usd: 0,
-        unallocated_order_usd: orderSize,
-        basket_summary: {},
-        items: [],
-      }
-  const verdict = active.items.length > 0 ? computeWatchlistVerdict(active.items) : null
-
-  const addTicker = () => {
-    const next = basketTickers([...tickers, input].join(','))
-    setLimitHit(next.length > BASKET_LIMIT)
-    setTickers(next.slice(0, BASKET_LIMIT))
-    setInput('')
+  const chains = activeChains(index)
+  const pick = resolvePick(index, search.chains)
+  const n = pick.length
+  const set = (ids: string[]) => {
+    setHint('')
+    void navigate({ search: { chains: sortChainIds(ids).join(',') }, replace: true, resetScroll: false })
+  }
+  const toggle = (id: string) => {
+    const on = pick.includes(id)
+    if (on && n <= 2) return setHint('Keep at least two chains to compare.')
+    if (!on && n >= MAX) return setHint(`Compare up to ${MAX} chains at once.`)
+    set(on ? pick.filter((x) => x !== id) : [...pick, id])
   }
 
+  const byId = Object.fromEntries(chains.map((c) => [c.id, c]))
+  const totalTvl = chains.reduce((s, c) => s + c.tvl, 0)
+  const totalVol = chains.reduce((s, c) => s + c.vol, 0)
+  const totalPools = chains.reduce((s, c) => s + c.pools, 0)
+
+  const top = topStocks(index, 10)
+  const deep = top.map((s) => ({ s, d: deepestChain(s, pick) }))
+  const deepIn = (id: string) => deep.filter((x) => x.d.best === id).map((x) => x.s.ticker)
+
+  const issuersOn = (id: string) => {
+    const m = new Map<string, number>()
+    for (const s of index.stocks) for (const v of s.venues) if (v.chain === id && v.tvl > 0) m.set(v.issuer, (m.get(v.issuer) ?? 0) + v.tvl)
+    const pooled = [...m.entries()].sort((a, b) => b[1] - a[1])
+    const poolless = index.issuers.filter((i) => i.chains.includes(id) && !m.has(i.id) && i.deployments > 0).map((i) => i.id)
+    return { pooled, poolless }
+  }
+
+  const evm = chains.filter((c) => chain(c.id).vm === 'EVM').map((c) => c.id).slice(0, MAX)
+  const presets: Array<[string, string[]]> = [
+    ['Top 3 by TVL', defaultPick(index)],
+    [chains.length <= MAX ? `All ${chains.length}` : `Top ${MAX}`, [...chains].sort((a, b) => b.tvl - a.tvl).slice(0, MAX).map((c) => c.id)],
+    ['EVM only', evm],
+  ]
+
+  type Row = { l: string; d: string; cells: ReactNode[] }
+  const numRow = (l: string, d: string, get: (id: string) => number, fmt: (v: number) => string, sub: (v: number, id: string) => string): Row => {
+    const vals = pick.map(get)
+    const max = Math.max(...vals)
+    return {
+      l,
+      d,
+      cells: pick.map((id, i) => {
+        const v = vals[i]
+        const m = chain(id)
+        const best = v === max && max > 0
+        return (
+          <>
+            <div className="flex flex-wrap items-baseline gap-2">
+              <span className="num text-[17px] font-semibold tracking-[-0.01em]">{fmt(v)}</span>
+              {best && (
+                <span className="rounded border px-[5px] text-[11px] font-medium leading-[17px]" style={{ color: m.light, borderColor: m.tintLine }}>
+                  Highest
+                </span>
+              )}
+            </div>
+            <Bar value={v} max={max} color={m.color} />
+            <div className="num mt-1.5 truncate text-xs text-muted">{sub(v, id)}</div>
+          </>
+        )
+      }),
+    }
+  }
+
+  const rows: Row[] = [
+    numRow('TVL', 'Pool liquidity in USD', (id) => byId[id]?.tvl ?? 0, (v) => formatUsd(v), (v) => `${pct(v, totalTvl)} of all chains`),
+    numRow('24h volume', 'Rolling 24 hours, in USD', (id) => byId[id]?.vol ?? 0, (v) => formatUsd(v), (v) => `${pct(v, totalVol)} of all chains`),
+    numRow(
+      'Turnover',
+      '24h volume ÷ TVL',
+      (id) => (byId[id]?.tvl ? byId[id].vol / byId[id].tvl : 0),
+      (v) => `${v.toFixed(2)}×`,
+      (v) => (v >= 1 ? 'Volume exceeds liquidity' : 'Less volume than liquidity'),
+    ),
+    numRow('Pools', 'Pools holding a stock token', (id) => byId[id]?.pools ?? 0, (v) => v.toLocaleString('en-US'), (v) => `${pct(v, totalPools)} of all pools`),
+    numRow(
+      'Deepest chain for',
+      'Of the 10 largest stocks, among the chains picked',
+      (id) => deepIn(id).length,
+      (v) => `${v} ${v === 1 ? 'stock' : 'stocks'}`,
+      (v, id) => (v ? deepIn(id).join(', ') : 'None of them'),
+    ),
+    {
+      l: 'Issuers with pools',
+      d: 'TVL of each issuer’s tokens',
+      cells: pick.map((id) => {
+        const { pooled, poolless } = issuersOn(id)
+        return (
+          <ul className="m-0 list-none p-0">
+            {pooled.map(([iss, v]) => (
+              <li key={iss} className="flex justify-between gap-2 py-0.5 text-[13px]">
+                <Link to="/issuers/$id" params={{ id: iss }} className="text-ink no-underline hover:underline">
+                  {issuerName(iss)}
+                </Link>
+                <span className="num text-dim">{formatUsd(v)}</span>
+              </li>
+            ))}
+            {poolless.map((iss) => (
+              <li key={iss} className="flex justify-between gap-2 py-0.5 text-[13px] text-muted">
+                <span>{issuerName(iss)}</span>
+                <span>No pools</span>
+              </li>
+            ))}
+          </ul>
+        )
+      }),
+    },
+    { l: 'Wallet', d: 'What you sign with', cells: pick.map((id) => <span className="text-[13px]">{chain(id).wallet}</span>) },
+    { l: 'Trade route', d: 'How a swap is filled', cells: pick.map((id) => <span className="text-[13px]">{chain(id).route}</span>) },
+    { l: 'Quote asset', d: 'Stablecoin you pay with', cells: pick.map((id) => <span className="text-[13px]">{chain(id).stable}</span>) },
+    {
+      l: 'Swaps on StockChain',
+      d: 'What the Trade page does',
+      cells: pick.map((id) => {
+        const st = swapStatusLabel(id)
+        const m = chain(id)
+        return (
+          <>
+            <StatusPill tone={st.tone}>{st.label}</StatusPill>
+            <div className="mt-1.5 text-xs text-muted">
+              {m.swap === 'uniswap' ? 'Official Uniswap contracts' : m.swap === 'jupiter' ? 'Estimate here, sign in Jupiter' : 'Listed for research'}
+            </div>
+          </>
+        )
+      }),
+    },
+  ]
+
+  const wins = pick.map((id) => ({ id, count: deepIn(id).length })).sort((a, b) => b.count - a.count)
+  const colWidth = `${Math.floor(100 / (n + 1))}%`
+
   return (
-    <div className="space-y-4">
-      {/* Compact Header */}
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-          <h1 className="text-lg font-semibold tracking-tight text-white sm:text-xl">
-            Compare Basket
-          </h1>
-          <span className="text-xs text-slate-500">
-            Non-blended single-provider liquidity &amp; weakest pool across 10 chains
-          </span>
-        </div>
+    <div className="flex flex-col gap-5 pb-10">
+      <div>
+        <h1 className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] sm:text-[28px]">Compare chains</h1>
+        <p className="m-0 mt-1.5 text-dim">Put two to five chains side by side: liquidity, activity, issuers, and which chain is deepest for each stock.</p>
       </div>
 
-      {/* Compact Controls */}
-      <section className="rounded-2xl border border-slate-800/80 bg-[#101822] p-3.5 space-y-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {favCount > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setLimitHit(favorites.length > BASKET_LIMIT)
-                setTickers(favorites.slice(0, BASKET_LIMIT))
-              }}
-              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
-            >
-              <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-              Favorites ({favCount})
-            </button>
-          )}
-          {PRESETS.map((p) => (
-            <button
-              key={p.label}
-              type="button"
-              onClick={() => {
-                setLimitHit(false)
-                setTickers(p.tickers)
-              }}
-              className="rounded-lg border border-slate-800 bg-[#0b1117] px-2.5 py-1 text-xs font-medium text-slate-300 transition hover:border-slate-700 hover:text-white"
-            >
-              {p.label}
-            </button>
-          ))}
-          {tickers.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setFavorites(tickers)}
-              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0b1117] px-2.5 py-1 text-xs text-slate-400 transition hover:border-amber-500/40 hover:text-amber-200"
-            >
-              <Star className="h-3 w-3" /> Save as Favorites
-            </button>
-          )}
-        </div>
-
-        <div className="grid gap-2.5 sm:grid-cols-3">
-          <div className="flex gap-2 sm:col-span-2">
-            <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  addTicker()
-                }
-              }}
-              placeholder="Add tickers (e.g. MSFT, SPY, PLTR)…"
-              className="w-full rounded-xl border border-slate-800 bg-[#0b1117] px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-500 sm:text-sm"
-            />
-            <button
-              type="button"
-              onClick={addTicker}
-              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
-            >
-              <Plus className="h-3.5 w-3.5" /> Add
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-[#0b1117] px-3 py-1.5">
-            <span className="shrink-0 text-[11px] text-slate-500">Basket $</span>
-            <input
-              type="text"
-              inputMode="decimal"
-              aria-label="Total Basket Investment ($)"
-              value={orderSizeInput}
-              onChange={(e) => {
-                const raw = e.target.value.replace(/,/g, '')
-                if (raw === '' || /^\d*\.?\d*$/.test(raw)) {
-                  setOrderSizeInput(raw)
-                }
-              }}
-              onBlur={() => {
-                if (orderSizeInput.trim() === '') {
-                  setOrderSizeInput('0')
-                }
-              }}
-              placeholder="0"
-              className="w-full bg-transparent text-right font-mono text-xs text-white outline-none sm:text-sm"
-            />
-          </div>
-        </div>
-
-        {tickers.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {tickers.map((t) => (
-              <span
-                key={t}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0b1117] px-2.5 py-0.5 font-mono text-xs font-semibold text-white"
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="Chains to compare" className="flex flex-wrap gap-2">
+          {chains.map((c) => {
+            const m = chain(c.id)
+            const on = pick.includes(c.id)
+            return (
+              <button
+                key={c.id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => toggle(c.id)}
+                className="flex h-9 items-center gap-[7px] rounded-full border px-3.5 text-[13px] font-medium"
+                style={on ? { background: m.tint, borderColor: m.tintLine, color: m.light } : { borderColor: '#232A35', color: '#A3ADBB' }}
               >
-                {t}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLimitHit(false)
-                    setTickers((prev) => prev.filter((x) => x !== t))
-                  }}
-                  className="text-slate-500 hover:text-white"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            ))}
-          </div>
-        )}
-        {limitHit && (
-          <p className="text-xs text-amber-300">Showing the first {BASKET_LIMIT} distinct tickers.</p>
-        )}
-      </section>
-
-      {/* Single Unified 9-Chain Scoreboard */}
-      {verdict && (
-        <WatchlistVerdictCard
-          verdict={verdict}
-          favorites={tickers}
-          hideCompareLink
-          perStockUsd={active.equal_weight_per_stock_usd}
-          onClear={() => {
-            setLimitHit(false)
-            setTickers([])
-          }}
-        />
-      )}
-
-      {active.missing_tickers.length > 0 && (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-          Not found: <span className="font-mono font-bold">{active.missing_tickers.join(', ')}</span>
-          {' · '}
-          {formatUsd(active.unallocated_order_usd)} unallocated
+                <span className="h-2 w-2 rounded-full" style={{ background: m.color, opacity: on ? 1 : 0.6 }} />
+                {m.short}
+              </button>
+            )
+          })}
         </div>
-      )}
+        <span aria-hidden="true" className="mx-1.5 hidden h-[22px] w-px bg-edge sm:block" />
+        <span className="text-xs text-muted">Presets</span>
+        {presets.map(([label, ids]) => {
+          const on = ids.length === n && ids.every((id) => pick.includes(id))
+          return (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={on}
+              onClick={() => set(ids)}
+              className={`h-[30px] rounded-[7px] border bg-transparent px-2.5 text-xs font-medium ${on ? 'border-focus text-ink' : 'border-edge text-dim hover:border-focus'}`}
+            >
+              {label}
+            </button>
+          )
+        })}
+        <span role="status" className="ml-1 text-xs text-warn">
+          {hint}
+        </span>
+      </div>
 
-      {/* Constituent Comparison Table */}
-      {active.items.length > 0 && (
-        <section className="overflow-hidden rounded-2xl border border-slate-800/80 bg-[#101822]">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-800/80 bg-[#0d141c] text-[11px] uppercase tracking-wider text-slate-400">
-                  <th className="px-4 py-2.5">Stock</th>
-                  <th className="px-3 py-2.5">Best Venue</th>
-                  {COMPARE_CHAINS.map((cid) => (
-                    <th key={cid} className={`px-3 py-2.5 text-right ${chainMeta(cid).text}`}>
-                      {chainMeta(cid).short}
-                    </th>
-                  ))}
-                  <th className="px-4 py-2.5">Dividends</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/50">
-                {active.items.map((item) => {
-                  const rec = recommendVenueForStock(item)
+      <section aria-labelledby="glance-h" className="overflow-hidden rounded-xl border border-line bg-surface">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 pb-3 pt-[18px] sm:px-5">
+          <h2 id="glance-h" className="m-0 text-base font-semibold">
+            At a glance
+          </h2>
+          <span className="text-xs text-muted">Bars compare the chains picked · TVL and volume from DEX Screener</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] table-fixed border-collapse text-left sm:min-w-[720px]">
+            <colgroup>
+              <col className="w-[128px] sm:w-[200px]" />
+              {pick.map((id) => (
+                <col key={id} style={{ width: colWidth }} />
+              ))}
+            </colgroup>
+            <thead>
+              <tr className="border-t border-row">
+                <th scope="col" className="sticky left-0 z-[1] bg-surface px-3 py-3.5 text-xs font-medium text-muted sm:px-5">
+                  Metric
+                </th>
+                {pick.map((id) => {
+                  const m = chain(id)
                   return (
-                    <tr key={item.ticker} className="hover:bg-slate-800/25">
-                      <td className="px-4 py-2.5">
-                        <Link
-                          to="/stocks/$ticker"
-                          params={{ ticker: item.ticker }}
-                          className="flex items-center gap-2.5"
-                        >
-                          <StockAvatar ticker={item.ticker} logoUrl={item.logo_url} size="sm" />
-                          <div>
-                            <div className="font-mono font-bold text-white hover:text-emerald-300">
-                              {item.ticker}
-                            </div>
-                            <div className="max-w-[150px] truncate text-[11px] text-slate-400">
-                              {item.name}
-                            </div>
-                          </div>
+                    <th
+                      key={id}
+                      scope="col"
+                      className="py-3 pl-5 pr-3 font-normal"
+                      style={{ boxShadow: `inset 1px 0 0 #1A1F28, inset 0 3px 0 ${m.color}` }}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: m.color }} />
+                        <Link to="/chains/$slug" params={{ slug: id }} className="whitespace-nowrap text-[15px] font-semibold text-ink no-underline hover:underline">
+                          {m.short}
                         </Link>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        {rec.winnerChainId ? (
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <ChainBadge chainId={rec.winnerChainId} compact />
-                              <span className="text-[11px] font-medium text-slate-200">
-                                {rec.winnerProviderName}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 font-mono text-[10px] text-slate-500">
-                              {rec.reason}
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="text-slate-500">—</span>
-                        )}
-                      </td>
-                      {COMPARE_CHAINS.map((cid) => {
-                        const m = item.by_chain[cid]
-                        return (
-                          <td key={cid} className="px-3 py-2.5 text-right font-mono tabular-nums">
-                            {m ? (
-                              <div>
-                                <div className="font-semibold text-slate-100">
-                                  {formatUsd(m.best_provider_tvl_usd)}
-                                </div>
-                                <div className="text-[10px] text-slate-500">
-                                  {m.best_provider_id
-                                    ? `${shortProviderName(m.best_provider_id)} · `
-                                    : ''}
-                                  {m.observed_pool_count}p
-                                </div>
-                              </div>
-                            ) : (
-                              <span className="text-slate-600">—</span>
-                            )}
-                          </td>
-                        )
-                      })}
-                      <td className="px-4 py-2.5">
-                        <div className="flex flex-wrap gap-1">
-                          {Array.from(
-                            new Map(item.dividend_chips.map((c) => [c.mode, c])).values(),
-                          ).map((c) => (
-                            <DividendChip key={c.mode} mode={c.mode} label={c.label} compact />
-                          ))}
-                        </div>
-                      </td>
-                    </tr>
+                        <span className="text-[11px] text-muted">{m.vm}</span>
+                        <button
+                          type="button"
+                          onClick={() => toggle(id)}
+                          aria-label={`Remove ${m.name}`}
+                          className="ml-auto grid h-7 w-7 shrink-0 place-items-center rounded-md border-0 bg-transparent text-muted hover:bg-raised hover:text-ink"
+                        >
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                            <path d="M6 6l12 12M18 6L6 18" />
+                          </svg>
+                        </button>
+                      </span>
+                    </th>
                   )
                 })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.l} className="border-t border-row align-top hover:bg-hover/40">
+                  <th scope="row" className="sticky left-0 z-[1] bg-surface px-3 py-3.5 text-left font-normal sm:px-5">
+                    <div className="text-[13px] font-medium text-ink">{r.l}</div>
+                    <div className="mt-0.5 text-xs text-muted">{r.d}</div>
+                  </th>
+                  {r.cells.map((cell, i) => (
+                    <td key={pick[i]} className="min-w-0 px-5 py-3.5 shadow-[inset_1px_0_0_#1A1F28]">
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="sbs-h" className="overflow-hidden rounded-xl border border-line bg-surface">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 pb-1.5 pt-[18px] sm:px-5">
+          <h2 id="sbs-h" className="m-0 text-base font-semibold">
+            Stock by stock: where is each one deepest?
+          </h2>
+          <span className="text-xs text-muted">TVL per chain, all issuers added up · 10 largest stocks</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 px-4 pb-3.5 pt-2 text-[13px] text-dim sm:px-5">
+          <span>Deepest for</span>
+          {wins.map((w) => {
+            const m = chain(w.id)
+            return (
+              <span
+                key={w.id}
+                className="inline-flex h-[26px] items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium"
+                style={{ background: m.tint, borderColor: m.tintLine, color: m.light }}
+              >
+                <span className="h-1.5 w-1.5 rounded-full" style={{ background: m.color }} />
+                {m.short} <span className="num text-ink">{w.count}</span>
+              </span>
+            )
+          })}
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px] border-collapse text-left">
+            <thead>
+              <tr className="border-t border-row text-xs text-muted">
+                <th scope="col" className="py-2.5 pl-5 pr-3 font-medium">Stock</th>
+                {pick.map((id) => (
+                  <th key={id} scope="col" className="px-3 py-2.5 font-medium">
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-[7px] w-[7px] rounded-full" style={{ background: chain(id).color }} />
+                      {chain(id).short}
+                    </span>
+                  </th>
+                ))}
+                <th scope="col" className="px-3 py-2.5 font-medium">Deepest</th>
+                <th scope="col" className="py-2.5 pl-3 pr-5 text-right font-medium" title="Deepest chain’s TVL divided by the next one">
+                  Lead
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {deep.map(({ s, d }) => {
+                const vals = pick.map((id) => d.by[id] ?? 0)
+                const max = Math.max(...vals)
+                const bm = d.best ? chain(d.best) : null
+                return (
+                  <tr key={s.ticker} className="border-t border-row hover:bg-hover">
+                    <th scope="row" className="py-2.5 pl-5 pr-3 text-left font-normal">
+                      <span className="flex min-w-0 items-center gap-3">
+                        <StockAvatar ticker={s.ticker} logoUrl={s.logo} size="sm" />
+                        <span className="min-w-0">
+                          <Link to="/stocks/$ticker" params={{ ticker: s.ticker }} className="block font-semibold text-ink no-underline hover:underline">
+                            {s.ticker}
+                          </Link>
+                          <span className="block max-w-[200px] truncate text-xs text-muted">{s.name}</span>
+                        </span>
+                      </span>
+                    </th>
+                    {pick.map((id, i) => {
+                      const v = vals[i]
+                      const best = id === d.best && v > 0
+                      const m = chain(id)
+                      return (
+                        <td key={id} className="px-3 py-2.5">
+                          <div className="rounded-md px-2 py-1.5" style={best ? { background: m.tint } : undefined}>
+                            <div className={`num text-[13px] ${best ? 'font-semibold' : ''}`} style={{ color: best ? m.light : v > 0 ? '#E8ECF1' : '#5C6675' }}>
+                              {v > 0 ? formatUsd(v) : '—'}
+                            </div>
+                            <div className="mt-[5px] h-1 overflow-hidden rounded-sm bg-row">
+                              <div className="h-full" style={{ width: `${max > 0 ? (v / max) * 100 : 0}%`, background: m.color }} />
+                            </div>
+                          </div>
+                        </td>
+                      )
+                    })}
+                    <td className="px-3 py-2.5">
+                      {bm ? (
+                        <span
+                          className="inline-flex h-[22px] items-center gap-1.5 rounded-full border px-2 text-xs font-medium"
+                          style={{ background: bm.tint, borderColor: bm.tintLine, color: bm.light }}
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full" style={{ background: bm.color }} />
+                          {bm.short}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-muted">None</span>
+                      )}
+                    </td>
+                    <td className="num py-2.5 pl-3 pr-5 text-right text-[13px] text-dim">
+                      {!d.best ? '—' : d.lead ? `${d.lead.toFixed(1)}×` : 'Only one'}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+        <p className="m-0 border-t border-row px-4 py-3 text-xs text-muted sm:px-5">
+          Each issuer’s token is a separate asset. A chain’s TVL for a stock adds up every issuer’s pools for that stock on that chain.
+        </p>
+      </section>
+
+      <section aria-labelledby="cfaq-h" className="rounded-xl border border-line bg-surface px-4 py-5 sm:px-6">
+        <h2 id="cfaq-h" className="m-0 text-base font-semibold">
+          Chains compared: quick answers
+        </h2>
+        <dl className="m-0 mt-4 grid gap-4 md:grid-cols-2">
+          {compareFaq(index).map((f) => (
+            <div key={f.q}>
+              <dt className="text-[13px] font-semibold">{f.q}</dt>
+              <dd className="m-0 mt-1 text-[13px] leading-relaxed text-dim">{f.a}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
     </div>
   )
 }

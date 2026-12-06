@@ -3,9 +3,46 @@ import { Check, ChevronDown } from 'lucide-react'
 import type { TokenDeploymentView } from '~/lib/types'
 import { formatMultiplier, formatUsd } from '~/lib/format'
 import type { QuoteTokenOption } from '~/lib/web3'
-import { chainMeta, shortProviderName } from '~/components/chips/Badges'
+import { chain } from '~/lib/chains'
+import { shortProviderName } from '~/components/chips/Badges'
+import { ChainDot, ChainPill } from '~/components/ui/primitives'
 
 const LIQUID_THRESHOLD_USD = 1_000
+
+function useDismiss(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onMouseDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) close()
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        close()
+      }
+    }
+    document.addEventListener('mousedown', onMouseDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown)
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [open, close])
+  return ref
+}
+
+function VenueSummary({ dep }: { dep: TokenDeploymentView }) {
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <ChainPill id={dep.chain_id} size="sm" />
+      <span className="truncate text-[13px] font-medium text-ink">
+        {shortProviderName(dep.issuer_id, dep.issuer_name)}
+      </span>
+      <span className="truncate font-mono text-xs text-muted">{dep.token_symbol}</span>
+    </span>
+  )
+}
 
 export function VenuePicker({
   deployments,
@@ -19,31 +56,10 @@ export function VenuePicker({
   const [open, setOpen] = useState(false)
   const [chainTab, setChainTab] = useState<string>('all')
   const [showLowLiq, setShowLowLiq] = useState(false)
-  const containerRef = useRef<HTMLDivElement>(null)
+  const close = useMemo(() => () => setOpen(false), [])
+  const containerRef = useDismiss(open, close)
 
-  const selectedMeta = chainMeta(selected.chain_id)
   const canSwitch = deployments.length > 1
-
-  useEffect(() => {
-    if (!open) return
-    const onMouseDown = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false)
-      }
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        setOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', onMouseDown)
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => {
-      document.removeEventListener('mousedown', onMouseDown)
-      window.removeEventListener('keydown', onKeyDown, true)
-    }
-  }, [open])
 
   const presentChains = useMemo(
     () => Array.from(new Set(deployments.map((d) => d.chain_id))),
@@ -59,10 +75,7 @@ export function VenuePicker({
   }, [deployments])
 
   const scoped = useMemo(
-    () =>
-      chainTab === 'all'
-        ? deployments
-        : deployments.filter((d) => d.chain_id === chainTab),
+    () => (chainTab === 'all' ? deployments : deployments.filter((d) => d.chain_id === chainTab)),
     [deployments, chainTab],
   )
 
@@ -79,24 +92,13 @@ export function VenuePicker({
   const selectedIsLowLiq = lowLiq.some((d) => d.id === selected.id)
   const expandLowLiq = showLowLiq || liquid.length === 0 || selectedIsLowLiq
 
+  const tvlText = selected.all_tvl_usd > 0 ? formatUsd(selected.all_tvl_usd) : 'No pools'
+
   if (!canSwitch) {
     return (
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-[#0b1117]/80 px-3 py-2 text-xs">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className={`h-2 w-2 shrink-0 rounded-full ${selectedMeta.dot}`} />
-          <span className="font-mono font-bold text-white">{selected.token_symbol}</span>
-          <span className="truncate text-slate-400">
-            {shortProviderName(selected.issuer_id, selected.issuer_name)}
-          </span>
-          <span
-            className={`inline-flex shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${selectedMeta.pill}`}
-          >
-            {selectedMeta.short}
-          </span>
-        </div>
-        <div className="shrink-0 font-mono text-[11px] text-slate-300 tabular-nums">
-          {selected.all_tvl_usd > 0 ? formatUsd(selected.all_tvl_usd) : 'Catalog'}
-        </div>
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-edge bg-canvas px-3 py-2">
+        <VenueSummary dep={selected} />
+        <span className="num shrink-0 text-xs text-dim">{tvlText}</span>
       </div>
     )
   }
@@ -107,82 +109,46 @@ export function VenuePicker({
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-label={`Venue: ${shortProviderName(selected.issuer_id, selected.issuer_name)} on ${chain(selected.chain_id).name}. Change venue`}
         onClick={() => {
           setOpen((v) => !v)
           setChainTab('all')
         }}
-        className={`flex w-full items-center justify-between gap-2 rounded-xl border bg-[#0b1117] px-3 py-2 text-left text-xs transition ${
-          open
-            ? 'border-emerald-500/50 ring-1 ring-emerald-500/20'
-            : 'border-slate-800 hover:border-slate-700'
+        className={`flex w-full items-center justify-between gap-2 rounded-lg border bg-canvas px-3 py-2 text-left transition-colors ${
+          open ? 'border-focus' : 'border-edge hover:border-strong'
         }`}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <span className={`h-2 w-2 shrink-0 rounded-full ${selectedMeta.dot}`} />
-          <span className="font-mono font-bold text-white">{selected.token_symbol}</span>
-          <span className="truncate text-slate-400">
-            {shortProviderName(selected.issuer_id, selected.issuer_name)}
-          </span>
-          <span
-            className={`inline-flex shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${selectedMeta.pill}`}
-          >
-            {selectedMeta.short}
-          </span>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-200">
-            {selected.all_tvl_usd > 0 ? formatUsd(selected.all_tvl_usd) : 'Catalog'}
-          </span>
+        <VenueSummary dep={selected} />
+        <span className="flex shrink-0 items-center gap-2">
+          <span className="num text-xs text-dim">{tvlText}</span>
           <ChevronDown
-            className={`h-3.5 w-3.5 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`}
+            aria-hidden="true"
+            className={`h-3.5 w-3.5 text-muted transition-transform ${open ? 'rotate-180' : ''}`}
           />
-        </div>
+        </span>
       </button>
 
       {open && (
         <div
           role="listbox"
           aria-label="Select tokenized stock venue"
-          className="absolute inset-x-0 top-full z-40 mt-1.5 overflow-hidden rounded-xl border border-slate-700/80 bg-[#0f1721] shadow-2xl shadow-black/70"
+          className="absolute inset-x-0 top-full z-40 mt-1.5 overflow-hidden rounded-xl border border-pop-line bg-pop shadow-[0_12px_32px_rgba(0,0,0,0.55)]"
         >
-          {/* Optional Chain Filter Strip when 4+ venues span multiple chains */}
           {deployments.length >= 4 && presentChains.length > 1 && (
-            <div className="flex flex-wrap items-center gap-1 border-b border-slate-800/80 bg-[#0b1117]/80 px-2.5 py-2">
-              <button
-                type="button"
-                onClick={() => setChainTab('all')}
-                className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition ${
-                  chainTab === 'all'
-                    ? 'bg-slate-800 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                All ({deployments.length})
-              </button>
-              {presentChains.map((cid) => {
-                const cm = chainMeta(cid)
-                const active = chainTab === cid
-                return (
-                  <button
-                    key={cid}
-                    type="button"
-                    onClick={() => setChainTab(cid)}
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium transition ${
-                      active
-                        ? 'bg-slate-800 text-white'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    <span className={`h-1.5 w-1.5 rounded-full ${cm.dot}`} />
-                    {cm.short}
-                  </button>
-                )
-              })}
+            <div className="flex flex-wrap items-center gap-1 border-b border-strong px-2 py-2">
+              <TabButton active={chainTab === 'all'} onClick={() => setChainTab('all')}>
+                All {deployments.length}
+              </TabButton>
+              {presentChains.map((cid) => (
+                <TabButton key={cid} active={chainTab === cid} onClick={() => setChainTab(cid)}>
+                  <ChainDot id={cid} size={6} />
+                  {chain(cid).short}
+                </TabButton>
+              ))}
             </div>
           )}
 
-          <div className="max-h-72 overflow-y-auto p-1.5 space-y-0.5">
+          <div className="max-h-72 space-y-0.5 overflow-y-auto p-1.5">
             {liquid.map((dep) => (
               <VenueOptionRow
                 key={dep.id}
@@ -202,17 +168,15 @@ export function VenuePicker({
                   <button
                     type="button"
                     onClick={() => setShowLowLiq((v) => !v)}
-                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[10px] font-medium text-slate-500 transition hover:bg-slate-800/40 hover:text-slate-300"
+                    className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[11px] font-medium text-muted transition-colors hover:bg-raised hover:text-dim"
                   >
-                    <span>
-                      Low liquidity &amp; catalog ({lowLiq.length})
-                    </span>
+                    <span>Under $1k liquidity or no pools ({lowLiq.length})</span>
                     <ChevronDown
+                      aria-hidden="true"
                       className={`h-3 w-3 transition-transform ${expandLowLiq ? 'rotate-180' : ''}`}
                     />
                   </button>
                 )}
-
                 {expandLowLiq &&
                   lowLiq.map((dep) => (
                     <VenueOptionRow
@@ -236,6 +200,29 @@ export function VenuePicker({
   )
 }
 
+function TabButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean
+  onClick: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={`inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors ${
+        active ? 'bg-chip text-ink' : 'text-muted hover:text-ink'
+      }`}
+    >
+      {children}
+    </button>
+  )
+}
+
 function VenueOptionRow({
   dep,
   selected,
@@ -249,8 +236,6 @@ function VenueOptionRow({
   dimmed?: boolean
   onPick: () => void
 }) {
-  const m = chainMeta(dep.chain_id)
-  const provider = shortProviderName(dep.issuer_id, dep.issuer_name)
   const hasMult = Math.abs(dep.ui_multiplier - 1) > 0.0001
 
   return (
@@ -259,67 +244,53 @@ function VenueOptionRow({
       role="option"
       aria-selected={selected}
       onClick={onPick}
-      className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition ${
-        selected
-          ? 'bg-emerald-500/12 ring-1 ring-inset ring-emerald-500/35'
-          : 'hover:bg-slate-800/60'
+      className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-colors ${
+        selected ? 'bg-selected ring-1 ring-inset ring-focus' : 'hover:bg-raised'
       } ${dimmed && !selected ? 'opacity-70 hover:opacity-100' : ''}`}
     >
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className={`h-2 w-2 shrink-0 rounded-full ${m.dot}`} />
-          <span className="font-mono text-xs font-bold text-white">{dep.token_symbol}</span>
-          <span className="text-xs text-slate-300">{provider}</span>
+      <span className="min-w-0">
+        <span className="flex flex-wrap items-center gap-1.5">
+          <VenueSummary dep={dep} />
           {isDeepest && (
-            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-300">
+            <span className="rounded-full border border-up-line bg-up-bg px-1.5 text-[10px] font-medium leading-4 text-up">
               Deepest
             </span>
           )}
           {dep.is_wrapped && (
-            <span className="rounded bg-cyan-500/15 px-1 py-0.5 text-[9px] font-medium text-cyan-300">
+            <span className="rounded-full border border-strong px-1.5 text-[10px] font-medium leading-4 text-dim">
               Wrapped
             </span>
           )}
-        </div>
-        <div className="mt-0.5 flex items-center gap-1.5 pl-3.5 text-[10px] text-slate-500">
-          <span className={m.text}>{m.short}</span>
+        </span>
+        <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted">
           {dep.observed_pool_count > 0 ? (
-            <>
-              <span>·</span>
-              <span className="font-mono">
-                {dep.observed_pool_count}p · {formatUsd(dep.all_volume_24h_usd)} vol
-              </span>
-            </>
+            <span className="num">
+              {dep.observed_pool_count} {dep.observed_pool_count === 1 ? 'pool' : 'pools'} ·{' '}
+              {formatUsd(dep.all_volume_24h_usd)} 24h vol
+            </span>
           ) : (
-            <>
-              <span>·</span>
-              <span>No DEX pools</span>
-            </>
+            <span>No DEX pools</span>
           )}
           {hasMult && (
             <>
-              <span>·</span>
-              <span className="font-mono text-emerald-300/90">
-                {formatMultiplier(dep.ui_multiplier)}
-              </span>
+              <span aria-hidden="true">·</span>
+              <span className="num text-dim">{formatMultiplier(dep.ui_multiplier)} per token</span>
             </>
           )}
-        </div>
-      </div>
+        </span>
+      </span>
 
-      <div className="flex shrink-0 items-center gap-2">
-        <div className="text-right font-mono text-xs tabular-nums">
-          <div className={dep.all_tvl_usd > 0 ? 'font-semibold text-white' : 'text-slate-500'}>
-            {dep.all_tvl_usd > 0 ? formatUsd(dep.all_tvl_usd) : 'Catalog'}
-          </div>
-          {dep.all_tvl_usd > 0 && (
-            <div className="text-[10px] text-slate-500">TVL</div>
-          )}
-        </div>
-        <div className="flex w-4 justify-center">
-          {selected && <Check className="h-3.5 w-3.5 text-emerald-400" />}
-        </div>
-      </div>
+      <span className="flex shrink-0 items-center gap-2">
+        <span className="text-right">
+          <span className={`num block text-[13px] ${dep.all_tvl_usd > 0 ? 'font-medium text-ink' : 'text-faint'}`}>
+            {dep.all_tvl_usd > 0 ? formatUsd(dep.all_tvl_usd) : '—'}
+          </span>
+          {dep.all_tvl_usd > 0 && <span className="block text-[10px] text-muted">TVL</span>}
+        </span>
+        <span className="flex w-4 justify-center">
+          {selected && <Check aria-hidden="true" className="h-3.5 w-3.5 text-ink" />}
+        </span>
+      </span>
     </button>
   )
 }
@@ -336,32 +307,12 @@ export function QuoteTokenPicker({
   ariaLabel: string
 }) {
   const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!open) return
-    const onMouseDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false)
-      }
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        setOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', onMouseDown)
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => {
-      document.removeEventListener('mousedown', onMouseDown)
-      window.removeEventListener('keydown', onKeyDown, true)
-    }
-  }, [open])
+  const close = useMemo(() => () => setOpen(false), [])
+  const ref = useDismiss(open, close)
 
   if (options.length <= 1) {
     return (
-      <div className="shrink-0 rounded-lg border border-slate-700/90 bg-slate-900 px-2.5 py-1.5 font-mono text-xs font-bold text-white">
+      <div className="shrink-0 rounded-full border border-strong bg-raised px-3 py-1.5 text-[13px] font-semibold text-ink">
         {selected?.symbol ?? '—'}
       </div>
     )
@@ -375,13 +326,14 @@ export function QuoteTokenPicker({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex items-center gap-1.5 rounded-lg border bg-slate-900 px-2.5 py-1.5 font-mono text-xs font-bold text-white transition ${
-          open ? 'border-emerald-500/50' : 'border-slate-700/90 hover:border-slate-600'
+        className={`inline-flex items-center gap-1.5 rounded-full border bg-raised px-3 py-1.5 text-[13px] font-semibold text-ink transition-colors ${
+          open ? 'border-focus' : 'border-strong hover:border-focus'
         }`}
       >
         <span>{selected?.symbol ?? '—'}</span>
         <ChevronDown
-          className={`h-3.5 w-3.5 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`}
+          aria-hidden="true"
+          className={`h-3.5 w-3.5 text-muted transition-transform ${open ? 'rotate-180' : ''}`}
         />
       </button>
 
@@ -389,34 +341,29 @@ export function QuoteTokenPicker({
         <div
           role="listbox"
           aria-label={ariaLabel}
-          className="absolute right-0 top-full z-40 mt-1.5 w-40 overflow-hidden rounded-xl border border-slate-700/80 bg-[#0f1721] p-1 shadow-2xl shadow-black/70"
+          className="absolute right-0 top-full z-40 mt-1.5 w-40 overflow-hidden rounded-xl border border-pop-line bg-pop p-1 shadow-[0_12px_32px_rgba(0,0,0,0.55)]"
         >
           {options.map((opt) => {
-            const isSelected =
-              selected && opt.address.toLowerCase() === selected.address.toLowerCase()
+            const isSelected = Boolean(selected && opt.address.toLowerCase() === selected.address.toLowerCase())
             return (
               <button
                 key={opt.address}
                 type="button"
                 role="option"
-                aria-selected={Boolean(isSelected)}
+                aria-selected={isSelected}
                 onClick={() => {
                   onSelect(opt.address)
                   setOpen(false)
                 }}
-                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
-                  isSelected
-                    ? 'bg-emerald-500/12 text-white'
-                    : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
+                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors ${
+                  isSelected ? 'bg-selected text-ink' : 'text-dim hover:bg-raised hover:text-ink'
                 }`}
               >
-                <div>
-                  <div className="font-mono text-xs font-bold">{opt.symbol}</div>
-                  <div className="text-[10px] text-slate-500">
-                    {opt.isNative ? 'Native gas' : 'Token'}
-                  </div>
-                </div>
-                {isSelected && <Check className="h-3.5 w-3.5 text-emerald-400" />}
+                <span>
+                  <span className="block text-[13px] font-semibold">{opt.symbol}</span>
+                  <span className="block text-[11px] text-muted">{opt.isNative ? 'Native gas token' : 'Token'}</span>
+                </span>
+                {isSelected && <Check aria-hidden="true" className="h-3.5 w-3.5 text-ink" />}
               </button>
             )
           })}

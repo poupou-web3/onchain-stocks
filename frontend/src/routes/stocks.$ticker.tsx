@@ -1,48 +1,119 @@
 import { useMemo, useState } from 'react'
-import { createFileRoute, Link, notFound, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, Link, notFound } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  ExternalLink,
-  Grid3X3,
-  List,
-  ShieldCheck,
-  Sparkles,
-  Star,
-} from 'lucide-react'
 import { ApiHttpError, fetchStockDetail, fetchStockHistory } from '~/lib/api'
-import type { DexPoolView, ProviderChainVenue, TokenDeploymentView } from '~/lib/types'
+import type { DexPoolView, StockDetailResponse } from '~/lib/types'
 import { useFavorites } from '~/lib/favorites'
-import {
-  formatBps,
-  formatMultiplier,
-  formatNumber,
-  formatPrice,
-  formatRelativeTime,
-  formatUsd,
-  shortenAddress,
-} from '~/lib/format'
-import { buildSeoHead } from '~/lib/seo'
+import { formatPrice, formatRelativeTime, formatUsd } from '~/lib/format'
+import { absoluteUrl, buildSeoHead, faqJsonLd, seoUsd } from '~/lib/seo'
+import { chain, sortChainIds } from '~/lib/chains'
+import { issuerName, issuerRank } from '~/lib/issuers'
+import { cleanStockName } from '~/lib/market'
+import { rankVenues } from '~/lib/estimate'
 import { CHAIN_SLUG_TO_EVM_ID, PAY_TOKENS_BY_CHAIN } from '~/lib/web3'
 import {
-  chainMeta,
-  DividendChip,
-  shortProviderName,
-  StockAvatar,
-  TruncationNotice,
-} from '~/components/chips/Badges'
-import { DecisionHelper } from '~/components/stock/DecisionHelper'
-import { ProviderChainMatrix } from '~/components/stock/ProviderChainMatrix'
+  buildTradeVenues,
+  LIQUID_VENUE_USD,
+  priceSummary,
+  venueQuoteInput,
+  type PriceSummary,
+  type TradeVenue,
+} from '~/lib/venues'
+import { StockAvatar } from '~/components/chips/Badges'
+import { InfoTip, Kpi, listJoin, Segmented, StarIcon } from '~/components/ui/primitives'
+import { buildPriceSeries, PRICE_RANGES, PriceChart, pointsInRange, type PriceRange } from '~/components/stock/PriceChart'
+import { WhereToTrade } from '~/components/stock/WhereToTrade'
 import { AllPairsTable } from '~/components/stock/AllPairsTable'
 import { DividendSimulator } from '~/components/stock/DividendSimulator'
+import { IssuerRules, TokenContracts } from '~/components/stock/IssuerRules'
 import { TrendChart } from '~/components/stock/TrendChart'
+import { TradePanel } from '~/components/trade/TradePanel'
 
-type DetailTab = 'pools' | 'route' | 'dividends' | 'rules' | 'history'
+type DetailTab = 'pools' | 'dividends' | 'rules' | 'contracts' | 'history'
+
+/* ------------------------------------------------------------------ */
+/* Facts: one source for the visible summary, the FAQ and the JSON-LD   */
+/* ------------------------------------------------------------------ */
+
+interface StockFacts {
+  ticker: string
+  name: string
+  tokens: number
+  issuers: string[]
+  chains: string[]
+  liveVenues: number
+  tvl: number
+  vol: number
+  pools: number
+  summary: PriceSummary
+  top: TradeVenue | null
+  topShare: number
+  faq: Array<{ q: string; a: string }>
+}
+
+function dividendSentence(detail: StockDetailResponse): string {
+  const reinvest = new Set<string>()
+  const cash = new Set<string>()
+  for (const d of detail.deployments) {
+    if (d.status === 'terminated') continue
+    const name = issuerName(d.issuer_id, d.issuer_name)
+    if (d.dividend_mode === 'cash_stablecoin_kyc') cash.add(name)
+    else if (d.dividend_mode !== 'terminated') reinvest.add(name)
+  }
+  const parts: string[] = []
+  if (reinvest.size) parts.push(`${listJoin([...reinvest])} reinvest dividends into the token, so each token tracks slightly more than one share over time`)
+  if (cash.size) parts.push(`${listJoin([...cash])} pays dividends in cash (USD+) to wallets linked to a KYC-approved account`)
+  return parts.length ? `${parts.join('. ')}.` : 'No issuer of this stock publishes a dividend treatment yet.'
+}
+
+function stockFacts(detail: StockDetailResponse, venues: TradeVenue[]): StockFacts {
+  const ticker = detail.underlying.ticker
+  const name = cleanStockName(detail.underlying.name)
+  const active = detail.deployments.filter((d) => d.status !== 'terminated')
+  const issuers = [...new Set(active.map((d) => d.issuer_id))].sort((a, b) => issuerRank(a) - issuerRank(b))
+  const chains = sortChainIds(active.map((d) => d.chain_id))
+  const tvl = venues.reduce((s, v) => s + v.tvl, 0)
+  const vol = venues.reduce((s, v) => s + v.vol, 0)
+  const summary = priceSummary(venues)
+  const top = venues[0] && venues[0].tvl > 0 ? venues[0] : null
+  const topShare = top && tvl > 0 ? top.tvl / tvl : 0
+  const liveVenues = venues.filter((v) => v.pools > 0).length
+  const issuerNames = issuers.map((i) => issuerName(i))
+  const chainNames = chains.map((c) => chain(c).name)
+
+  const faq: Array<{ q: string; a: string }> = []
+  if (top) {
+    const second = venues[1] && venues[1].tvl > 0 ? venues[1] : null
+    faq.push({
+      q: `Where is tokenized ${ticker} most liquid?`,
+      a:
+        `${issuerName(top.issuer, top.issuerName)}'s ${top.symbol} on ${chain(top.chain).name} holds ${seoUsd(top.tvl)} across ${top.pools} pools, ` +
+        `${Math.round(topShare * 100)}% of all on-chain ${ticker} liquidity.` +
+        (second ? ` Next is ${issuerName(second.issuer, second.issuerName)} on ${chain(second.chain).name} with ${seoUsd(second.tvl)}.` : ''),
+    })
+  }
+  faq.push({
+    q: `How many tokenized versions of ${ticker} exist?`,
+    a: `${active.length} tokens from ${issuers.length} issuer${issuers.length === 1 ? '' : 's'} (${listJoin(issuerNames)}) on ${listJoin(chainNames)}. ${liveVenues} of them trade in at least one DEX pool.`,
+  })
+  if (summary.spreadBps != null && summary.min != null && summary.max != null) {
+    faq.push({
+      q: `Do ${ticker} tokens trade at the same price on every chain?`,
+      a: `Not exactly. Across the ${summary.liquid.length} venues with at least ${seoUsd(LIQUID_VENUE_USD)} of liquidity, one share trades between ${formatPrice(summary.min)} and ${formatPrice(summary.max)}, a spread of ${Math.round(summary.spreadBps)} bps. Prices drift most while the US market is closed.`,
+    })
+  }
+  faq.push({ q: `Do tokenized ${ticker} tokens pay dividends?`, a: dividendSentence(detail) })
+  faq.push({
+    q: `Where do these ${ticker} numbers come from?`,
+    a: `Pool liquidity, 24h volume and prices come from DEX Screener for every pool holding a ${ticker} token, refreshed every few minutes. Token supply and dividend multipliers are read on-chain about every 15 minutes. Issuer terms come from each issuer's documentation.`,
+  })
+
+  return { ticker, name, tokens: active.length, issuers, chains, liveVenues, tvl, vol, pools: detail.pools.length, summary, top, topShare, faq }
+}
+
+/* ------------------------------------------------------------------ */
+/* Route                                                               */
+/* ------------------------------------------------------------------ */
 
 export const Route = createFileRoute('/stocks/$ticker')({
   loader: async ({ params }) => {
@@ -54,696 +125,348 @@ export const Route = createFileRoute('/stocks/$ticker')({
     }
   },
   head: ({ loaderData, params }) => {
-    const ticker = loaderData?.underlying.ticker || params.ticker.toUpperCase()
-    const name = loaderData?.underlying.name || ticker
-    const poolCount = loaderData?.pools.length ?? 0
-    const totalTvl = loaderData?.deployments.reduce((acc, d) => acc + d.all_tvl_usd, 0) ?? 0
+    const ticker = loaderData?.underlying.ticker ?? params.ticker.toUpperCase()
+    if (!loaderData) {
+      return buildSeoHead({
+        title: `${ticker} tokenized stock`,
+        description: `On-chain liquidity, prices and venues for tokenized ${ticker}.`,
+        path: `/stocks/${ticker}`,
+        noindex: true,
+      })
+    }
+    const venues = buildTradeVenues(loaderData)
+    const f = stockFacts(loaderData, venues)
+    const where = f.top ? ` Deepest: ${issuerName(f.top.issuer, f.top.issuerName)} on ${chain(f.top.chain).name}.` : ''
+    const description =
+      `${f.name} (${ticker}) trades on-chain as ${f.tokens} tokens from ${listJoin(f.issuers.map((i) => issuerName(i)))} ` +
+      `on ${listJoin(f.chains.map((c) => chain(c).short))}: ${seoUsd(f.tvl)} pool liquidity, ${seoUsd(f.vol)} 24h volume` +
+      (f.summary.ref ? `, ${formatPrice(f.summary.ref)} per share` : '') +
+      `.${where} Compare prices, fees and dividends, then swap.`
+    const path = `/stocks/${ticker}`
     return buildSeoHead({
-      title: `${ticker} (${name}) Tokenized Stock — Multi-Chain Liquidity & Swap`,
-      description: `Compare ${ticker} tokenized stock across Base, Robinhood Chain, Solana, Ethereum, and BSC: ${poolCount} live trading pairs (${formatUsd(totalTvl)} TVL), 24h DEX volume, dividend treatment, and minting/redemption rules.`,
-      path: `/stocks/${ticker}`,
+      title: `${ticker} tokenized stock: price, liquidity and where to trade`,
+      description,
+      path,
+      breadcrumbs: [{ name: ticker, path }],
       jsonLd: [
         {
           '@context': 'https://schema.org',
           '@type': 'FinancialProduct',
-          name: `${name} (${ticker}) Tokenized Stock`,
-          tickerSymbol: ticker,
-          description: `Cross-chain tokenized stock comparison for ${name}.`,
+          '@id': `${absoluteUrl(path)}#product`,
+          name: `Tokenized ${f.name} (${ticker})`,
+          alternateName: venues.map((v) => v.symbol).filter((s, i, a) => a.indexOf(s) === i),
+          description,
+          url: absoluteUrl(path),
+          category: 'Tokenized equity',
+          ...(loaderData.underlying.isin
+            ? { identifier: { '@type': 'PropertyValue', propertyID: 'ISIN', value: loaderData.underlying.isin } }
+            : {}),
+          provider: f.issuers.map((i) => ({
+            '@type': 'Organization',
+            name: loaderData.issuers.find((x) => x.id === i)?.name ?? issuerName(i),
+          })),
+          ...(f.summary.ref ? { offers: { '@type': 'Offer', price: f.summary.ref.toFixed(2), priceCurrency: 'USD' } } : {}),
         },
-        {
-          '@context': 'https://schema.org',
-          '@type': 'FAQPage',
-          mainEntity: [
-            {
-              '@type': 'Question',
-              name: `How do dividends work for tokenized ${ticker}?`,
-              acceptedAnswer: {
-                '@type': 'Answer',
-                text: 'Coinbase (*c on Base) and Robinhood (Robinhood Chain) automatically reinvest dividends via an on-chain ERC-8056 multiplier. Standard Dinari dShares on Base pay USD+ cash dividends to KYC-registered wallets, while wrapped Dinari dShares auto-reinvest inside the wrapper.',
-              },
-            },
-          ],
-        },
+        faqJsonLd(f.faq),
       ],
     })
   },
-  component: StockDetailPage,
+  component: StockPage,
 })
 
-function StockDetailPage() {
-  const data = Route.useLoaderData()
-  const { underlying, deployments, venues, pools, issuers, default_decision } = data
-  const { data: snapshots = [] } = useQuery({
-    queryKey: ['stock-history', underlying.ticker],
-    queryFn: () => fetchStockHistory(underlying.ticker),
+/* ------------------------------------------------------------------ */
+/* Page                                                                */
+/* ------------------------------------------------------------------ */
+
+function StockPage() {
+  const detail = Route.useLoaderData()
+  const { underlying, deployments, pools, issuers } = detail
+  const ticker = underlying.ticker
+
+  const venues = useMemo(() => buildTradeVenues(detail), [detail])
+  const facts = useMemo(() => stockFacts(detail, venues), [detail, venues])
+  const { summary } = facts
+
+  const [side, setSide] = useState<'buy' | 'sell'>('buy')
+  const [usd, setUsd] = useState(10_000)
+  const [chosenId, setChosenId] = useState<number | null>(null)
+  const [pinned, setPinned] = useState<{ poolId?: string | null; quoteAddress?: string | null } | null>(null)
+  const [range, setRange] = useState<PriceRange>('7D')
+  const [tab, setTab] = useState<DetailTab>('pools')
+
+  const ranked = useMemo(
+    () => rankVenues(venues, venueQuoteInput, side, usd, summary.ref ?? 0),
+    [venues, side, usd, summary.ref],
+  )
+  const selected =
+    venues.find((v) => v.id === chosenId) ?? (ranked[0] && ranked[0].est.out > 0 ? ranked[0].item : venues[0]) ?? null
+
+  const history = useQuery({
+    queryKey: ['stock-history', ticker],
+    queryFn: () => fetchStockHistory(ticker),
     enabled: typeof window !== 'undefined',
+    staleTime: 5 * 60_000,
   })
+  const series = useMemo(() => buildPriceSeries(history.data ?? []), [history.data])
+  const chartPoints = useMemo(() => pointsInRange(series, range), [series, range])
+
   const { isFavorite, toggleFavorite } = useFavorites()
-  const starred = isFavorite(underlying.ticker)
+  const watched = isFavorite(ticker)
 
-  const [venueView, setVenueView] = useState<'list' | 'matrix'>('list')
-  const [showCatalogOnly, setShowCatalogOnly] = useState(false)
-  const [expandedDepId, setExpandedDepId] = useState<number | null>(null)
-  const [activeTab, setActiveTab] = useState<DetailTab>('pools')
-  const [descExpanded, setDescExpanded] = useState(false)
-
-  const [orderSize, setOrderSize] = useState(5_000)
-  const [preferNoKyc, setPreferNoKyc] = useState(false)
-  const [dividendPref, setDividendPref] = useState('any')
-  const [jurisdiction, setJurisdiction] = useState('non_us')
-  const [copiedAddr, setCopiedAddr] = useState<string | null>(null)
-  const navigate = useNavigate()
-
-  const goToTrade = (opts?: {
-    deploymentId?: number | null
-    poolId?: string | null
-    quote?: string | null
-  }) => {
-    void navigate({
-      to: '/trade',
-      search: {
-        ticker: underlying.ticker,
-        deploymentId: opts?.deploymentId ?? undefined,
-        poolId: opts?.poolId ?? undefined,
-        quote: opts?.quote ?? undefined,
-      },
-    })
+  const pick = (id: number) => {
+    setChosenId(id)
+    setPinned(null)
   }
 
-  const handleSwapFromPool = (pool: DexPoolView) => {
-    const depId = pool.matched_deployment_ids[0] ?? null
-    const chainEvmId = CHAIN_SLUG_TO_EVM_ID[pool.chain_id]
-    const payTokens = chainEvmId ? PAY_TOKENS_BY_CHAIN[chainEvmId] : []
-    const matchedQuote = payTokens.find(
-      (t) =>
-        t.address.toLowerCase() === pool.quote_token_address.toLowerCase() ||
-        t.address.toLowerCase() === pool.base_token_address.toLowerCase(),
-    )
-    goToTrade({
-      deploymentId: depId,
-      // Only pin the pool when its quote currency is selectable in the swap widget;
-      // otherwise navigate unpinned so auto-routing finds a valid path.
-      poolId: matchedQuote ? pool.pair_address : null,
-      quote: matchedQuote?.address ?? null,
-    })
+  const swapFromPool = (pool: DexPoolView) => {
+    const depId = pool.matched_deployment_ids[0]
+    if (!depId) return
+    const evm = CHAIN_SLUG_TO_EVM_ID[pool.chain_id]
+    const quote = evm
+      ? PAY_TOKENS_BY_CHAIN[evm].find(
+          (t) =>
+            t.address.toLowerCase() === pool.quote_token_address.toLowerCase() ||
+            t.address.toLowerCase() === pool.base_token_address.toLowerCase(),
+        )
+      : undefined
+    setChosenId(depId)
+    // Pin the pool only when its quote token is one the swap can pay with.
+    setPinned(quote ? { poolId: pool.pair_address, quoteAddress: quote.address } : { poolId: null })
+    document.getElementById('swap-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
-  const handleSelectMatrixVenue = (venue: ProviderChainVenue) => {
-    if (!(venue.chain_id in CHAIN_SLUG_TO_EVM_ID)) return
-    const match = deployments.find(
-      (d) =>
-        d.chain_id === venue.chain_id &&
-        d.issuer_id === venue.issuer_id &&
-        d.contract_address.toLowerCase() === venue.contract_address.toLowerCase(),
-    )
-    if (match) {
-      goToTrade({ deploymentId: match.id })
-    }
-  }
-
-  const hasEvmDeployment = deployments.some(
-    (d) => d.chain_id in CHAIN_SLUG_TO_EVM_ID && d.status !== 'terminated',
-  )
-
-  const canShowMatrix = useMemo(() => {
-    if (venues.length <= 1) return false
-    const chains = new Set(venues.map((v) => v.chain_id))
-    const providers = new Set(venues.map((v) => v.issuer_id))
-    return chains.size > 1 || providers.size > 1
-  }, [venues])
-
-  const { liquidDeps, catalogDeps } = useMemo(() => {
-    const liquid: TokenDeploymentView[] = []
-    const catalog: TokenDeploymentView[] = []
-    for (const d of deployments) {
-      if (d.all_tvl_usd > 0 || d.observed_pool_count > 0) liquid.push(d)
-      else catalog.push(d)
-    }
-    return { liquidDeps: liquid, catalogDeps: catalog }
-  }, [deployments])
-
-  const visibleDeployments =
-    liquidDeps.length > 0 && !showCatalogOnly ? liquidDeps : deployments
-
-  const bestVenue = venues[0] ?? null
-  const totalVol = pools.reduce((sum, pool) => sum + pool.volume_24h_usd, 0)
-  const issuerReference = deployments.find(
-    (d) => Number.isFinite(d.reference_token_price_usd) && (d.reference_token_price_usd ?? 0) > 0,
-  )
-  const usesNav =
-    issuerReference &&
-    !(issuerReference.token_bid_usd && issuerReference.token_ask_usd) &&
-    (issuerReference.nav_price_usd ?? 0) > 0
-  const spot = pools.find(
-    (pool) =>
-      Number.isFinite(pool.price_usd) &&
-      (pool.price_usd ?? 0) > 0 &&
-      deployments.some((dep) => {
-        if (dep.chain_id !== pool.chain_id) return false
-        return dep.chain_id === 'solana'
-          ? dep.contract_address === pool.base_token_address
-          : dep.contract_address.toLowerCase() === pool.base_token_address.toLowerCase()
-      }),
-  )
-  const refPrice = issuerReference?.reference_token_price_usd ?? spot?.price_usd ?? null
-  const priceLabel = issuerReference
-    ? `${shortProviderName(issuerReference.issuer_id)} ${usesNav ? 'NAV' : 'Quote'}`
-    : spot
-      ? `${spot.dex_id} Spot`
-      : 'Ref Price'
-  const priceObservedAt = issuerReference
-    ? usesNav
-      ? issuerReference.nav_updated_at
-      : issuerReference.reference_price_updated_at
-    : spot?.synced_at
-
-  const copyAddr = (addr: string) => {
-    navigator.clipboard?.writeText(addr)
-    setCopiedAddr(addr)
-    setTimeout(() => setCopiedAddr(null), 1500)
-  }
-
-  const tabs: Array<{ key: DetailTab; label: string }> = [
-    { key: 'pools', label: `Pools (${pools.length})` },
-    { key: 'route', label: 'Route Helper' },
-    { key: 'dividends', label: 'Dividends' },
-    { key: 'rules', label: `Issuer Rules (${issuers.length})` },
-    ...(snapshots.length > 0 ? [{ key: 'history' as const, label: 'History' }] : []),
+  const tabs: Array<{ id: DetailTab; label: string; n?: number }> = [
+    { id: 'pools', label: 'Pools', n: pools.length },
+    { id: 'dividends', label: 'Dividends' },
+    { id: 'rules', label: 'Issuer rules', n: facts.issuers.length },
+    { id: 'contracts', label: 'Contracts', n: deployments.length },
+    { id: 'history', label: 'History' },
   ]
 
+  const lastSync = deployments.map((d) => d.dex_synced_at).filter(Boolean).sort().pop() ?? null
+
   return (
-    <div className="space-y-4">
-      {/* Compact Top Header */}
-      <div>
-        <Link
-          to="/"
-          className="inline-flex items-center gap-1 text-xs text-slate-400 transition hover:text-white"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" /> Explorer
-        </Link>
+    <div className="pb-10">
+      <nav aria-label="Breadcrumb" className="mb-4 text-[13px] text-muted">
+        <ol className="m-0 flex list-none gap-1.5 p-0">
+          <li>
+            <Link to="/" className="text-dim no-underline hover:text-ink">
+              Explorer
+            </Link>
+          </li>
+          <li aria-hidden="true">/</li>
+          <li aria-current="page">{ticker}</li>
+        </ol>
+      </nav>
 
-        <div className="mt-2 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-3 min-w-0">
-            <StockAvatar ticker={underlying.ticker} logoUrl={underlying.logo_url} size="md" />
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-mono text-xl font-bold text-white sm:text-2xl">
-                  {underlying.ticker}
-                </h1>
-                <span className="truncate text-sm text-slate-300">{underlying.name}</span>
-                {underlying.instrument_type !== 'Stock' && (
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
-                    {underlying.instrument_type}
-                  </span>
-                )}
-                {underlying.isin && (
-                  <span className="hidden font-mono text-[11px] text-slate-500 md:inline">
-                    {underlying.isin}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={() => toggleFavorite(underlying.ticker)}
-                  aria-label={starred ? 'Remove from favorites' : 'Save to favorites'}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition ${
-                    starred
-                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
-                      : 'border-slate-800 bg-[#101822] text-slate-400 hover:border-slate-700 hover:text-white'
-                  }`}
-                >
-                  <Star className={`h-3 w-3 ${starred ? 'fill-amber-400 text-amber-400' : ''}`} />
-                  {starred ? 'Saved' : 'Save'}
-                </button>
-                {hasEvmDeployment && (
-                  <Link
-                    to="/trade"
-                    search={{ ticker: underlying.ticker }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
-                  >
-                    <Sparkles className="h-3 w-3" /> Trade
-                  </Link>
-                )}
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-6">
+        {/* Header */}
+        <header className="flex flex-wrap items-center gap-3.5 lg:col-start-1">
+          <StockAvatar ticker={ticker} logoUrl={underlying.logo_url} size="lg" />
+          <div className="min-w-0 flex-1">
+            <h1 className="m-0 flex flex-wrap items-baseline gap-x-2.5 text-[26px] font-semibold leading-tight tracking-[-0.02em]">
+              <span>{ticker}</span>
+              <span className="font-medium text-dim">{facts.name}</span>
+            </h1>
+            <p className="m-0 mt-1.5 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted">
+              <span>{underlying.instrument_type || 'Stock'}</span>
+              {underlying.isin && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono">{underlying.isin}</span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+              <span>
+                {facts.tokens} token{facts.tokens === 1 ? '' : 's'} from {facts.issuers.length} issuer
+                {facts.issuers.length === 1 ? '' : 's'} on {facts.chains.length} chain{facts.chains.length === 1 ? '' : 's'}
+              </span>
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-pressed={watched}
+            onClick={() => toggleFavorite(ticker)}
+            className="flex h-[34px] items-center gap-1.5 rounded-lg border border-strong bg-surface px-3 text-[13px] text-ink hover:border-focus"
+          >
+            <StarIcon filled={watched} size={14} />
+            {watched ? 'Watching' : 'Watch'}
+          </button>
+        </header>
+
+        {/* Price */}
+        <section aria-labelledby="price-h" className="rounded-xl border border-line bg-surface px-4 py-5 sm:px-6 lg:col-start-1">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <h2 id="price-h" className="m-0 text-xs font-medium text-muted">
+                Reference price · deepest venue
+              </h2>
+              <div className="num mt-0.5 text-[34px] font-semibold leading-[1.1] tracking-[-0.02em] sm:text-[40px]">
+                {formatPrice(summary.ref)}
               </div>
-
-              {underlying.description && (
-                <div className="mt-1 flex items-baseline gap-1.5 text-xs text-slate-400">
-                  <p className={descExpanded ? 'leading-relaxed' : 'line-clamp-1 max-w-2xl'}>
-                    {underlying.description}
-                  </p>
-                  {underlying.description.length > 110 && (
-                    <button
-                      type="button"
-                      onClick={() => setDescExpanded((v) => !v)}
-                      className="shrink-0 text-[11px] text-sky-400 hover:underline"
-                    >
-                      {descExpanded ? 'Less' : 'More'}
-                    </button>
+              {summary.min != null && summary.max != null && summary.liquid.length > 1 && (
+                <p className="num m-0 mt-1 flex flex-wrap gap-1.5 text-[13px] text-dim">
+                  <span>
+                    Venues range {formatPrice(summary.min)} – {formatPrice(summary.max)}
+                  </span>
+                  {summary.spreadBps != null && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-ink">{Math.round(summary.spreadBps)} bps spread</span>
+                    </>
                   )}
-                </div>
+                  {summary.outliers.length > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className="text-warn-soft"
+                        title={summary.outliers.map((v) => `${issuerName(v.issuer, v.issuerName)} on ${chain(v.chain).name} at ${formatPrice(v.price)}`).join(', ')}
+                      >
+                        {summary.outliers.length} price outlier{summary.outliers.length === 1 ? '' : 's'} left out
+                      </span>
+                    </>
+                  )}
+                </p>
               )}
             </div>
+            <Segmented
+              label="Chart range"
+              size="sm"
+              value={range}
+              onChange={setRange}
+              options={PRICE_RANGES.map((r) => ({ value: r, label: r }))}
+            />
           </div>
 
-          {/* Flat Inline Stat Strip (no heavy nested cards) */}
-          <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-slate-800/70 pt-2.5 sm:border-t-0 sm:pt-0 sm:text-right">
-            <div
-              title={
-                priceObservedAt
-                  ? `${priceLabel} observed ${priceObservedAt.replace('T', ' ').slice(0, 16)} UTC`
-                  : priceLabel
+          <PriceChart points={chartPoints} range={range} ticker={ticker} loading={history.isPending} />
+
+          <dl className="m-0 mt-[18px] flex flex-wrap items-center gap-x-8 gap-y-4 border-t border-row pt-4">
+            <Kpi
+              size="sm"
+              label="Total liquidity"
+              value={formatUsd(facts.tvl)}
+              tip={
+                <InfoTip label="About total liquidity" title="Total liquidity">
+                  <span>Pool liquidity in USD from DEX Screener, summed over every {ticker} pool on every chain.</span>
+                </InfoTip>
               }
-            >
-              <div className="text-[10px] uppercase tracking-wider text-slate-500">{priceLabel}</div>
-              <div className="font-mono text-sm font-bold tabular-nums text-white sm:text-base">
-                {refPrice === null ? '—' : formatPrice(refPrice)}
-              </div>
-            </div>
-
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-500">
-                Top Venue TVL
-              </div>
-              <div className="font-mono text-sm font-bold tabular-nums text-white sm:text-base">
-                {bestVenue && bestVenue.all_tvl_usd > 0 ? formatUsd(bestVenue.all_tvl_usd) : '—'}
-                {bestVenue && bestVenue.all_tvl_usd > 0 && (
-                  <span className={`ml-1 font-sans text-[10px] font-medium ${chainMeta(bestVenue.chain_id).text}`}>
-                    {chainMeta(bestVenue.chain_id).short}
+            />
+            <Kpi
+              size="sm"
+              label="24h volume"
+              value={formatUsd(facts.vol)}
+              tip={
+                <InfoTip label="About 24h volume" title="24h volume">
+                  <span>
+                    DEX Screener’s rolling 24-hour USD volume, added up over every pool holding a {ticker} token, on every chain. A
+                    stock-for-stock pool counts for both stocks.
                   </span>
-                )}
-              </div>
+                </InfoTip>
+              }
+            />
+            <Kpi size="sm" label="Live venues" value={`${facts.liveVenues} of ${facts.tokens}`} />
+            <Kpi size="sm" label="Pools" value={facts.pools} />
+            <div className="flex items-center gap-2 text-xs text-dim">
+              <span aria-hidden="true" className="h-2.5 w-3.5 border border-[#262D39] bg-row" />
+              US market closed. DEX prices can drift from the underlying.
             </div>
+          </dl>
+        </section>
 
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-500">24h Vol</div>
-              <div className="font-mono text-sm font-bold tabular-nums text-emerald-300 sm:text-base">
-                {formatUsd(totalVol)}
-              </div>
-            </div>
-          </div>
+        {/* Where to trade */}
+        <div className="min-w-0 lg:col-start-1">
+          <WhereToTrade
+            ticker={ticker}
+            ranked={ranked}
+            summary={summary}
+            side={side}
+            onSideChange={setSide}
+            usd={usd}
+            onUsdChange={setUsd}
+            selectedId={selected?.id ?? null}
+            onSelect={pick}
+          />
         </div>
-      </div>
 
-      {/* Full-width Research Workspace */}
-      <div className="space-y-4">
-          {/* 1. Unified Deployments / Provider × Chain Matrix */}
-          <section className="rounded-2xl border border-slate-800/80 bg-[#101822] p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800/70">
-              <div className="flex items-center gap-2">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Deployments ({deployments.length})
-                </h2>
-                {venueView === 'list' && liquidDeps.length > 0 && catalogDeps.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowCatalogOnly((v) => !v)}
-                    className="text-[11px] text-slate-400 hover:text-slate-200"
-                  >
-                    {showCatalogOnly
-                      ? 'Hide catalog-only'
-                      : `+${catalogDeps.length} catalog`}
-                  </button>
-                )}
-              </div>
+        {/* Swap */}
+        <div id="swap-panel" className="scroll-mt-20 lg:sticky lg:top-[76px] lg:col-start-2 lg:row-span-5 lg:row-start-1 lg:self-start">
+          <TradePanel
+            ticker={ticker}
+            stockName={facts.name}
+            detail={detail}
+            ranked={ranked}
+            selected={selected}
+            side={side}
+            usd={usd}
+            refPrice={summary.ref}
+            onSideChange={setSide}
+            onUsdChange={setUsd}
+            onSelect={pick}
+            pinned={pinned}
+            onClearPinned={() => setPinned(null)}
+          />
+        </div>
 
-              {canShowMatrix && (
-                <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b1117] p-0.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setVenueView('list')}
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                      venueView === 'list'
-                        ? 'bg-slate-800 text-white'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    <List className="h-3 w-3" /> List
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setVenueView('matrix')}
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
-                      venueView === 'matrix'
-                        ? 'bg-slate-800 text-white'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    <Grid3X3 className="h-3 w-3" /> Matrix
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {venueView === 'matrix' && canShowMatrix ? (
-              <div className="pt-2">
-                <ProviderChainMatrix
-                  venues={venues}
-                  onSelectVenue={hasEvmDeployment ? handleSelectMatrixVenue : undefined}
-                />
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-800/50">
-                {visibleDeployments.map((dep) => {
-                  const m = chainMeta(dep.chain_id)
-                  const isExpanded = expandedDepId === dep.id
-                  const isEvm = dep.chain_id in CHAIN_SLUG_TO_EVM_ID && dep.status !== 'terminated'
-                  const explorerUrl =
-                    dep.chain_id === 'solana' || dep.chain_id === 'hedera'
-                      ? `${dep.chain_explorer_base_url}/token/${dep.contract_address}`
-                      : dep.chain_id === 'ton'
-                        ? `${dep.chain_explorer_base_url}/${dep.contract_address}`
-                        : `${dep.chain_explorer_base_url}/address/${dep.contract_address}`
-
-                  return (
-                    <div key={dep.id} className="py-2.5 first:pt-2.5 last:pb-0">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        {/* Left: Token + Provider + Chain */}
-                        <button
-                          type="button"
-                          onClick={() => setExpandedDepId(isExpanded ? null : dep.id)}
-                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                        >
-                          <span className={`h-2 w-2 shrink-0 rounded-full ${m.dot}`} />
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-mono text-xs font-bold text-white">
-                                {dep.token_symbol}
-                              </span>
-                              <span className="text-xs text-slate-300">
-                                {shortProviderName(dep.issuer_id, dep.issuer_name)}
-                              </span>
-                              <span className={`text-[11px] ${m.text}`}>{m.short}</span>
-                              {dep.is_wrapped && (
-                                <span className="rounded bg-cyan-500/15 px-1 py-0.5 text-[10px] font-medium text-cyan-300">
-                                  Wrapped
-                                </span>
-                              )}
-                              {dep.is_dex_truncated && <TruncationNotice compact />}
-                            </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
-                              <span className="font-mono">{shortenAddress(dep.contract_address)}</span>
-                              {Math.abs(dep.ui_multiplier - 1) > 0.0001 && (
-                                <span className="font-mono text-emerald-300/90">
-                                  {formatMultiplier(dep.ui_multiplier)}
-                                </span>
-                              )}
-                              {dep.dividend_mode === 'cash_stablecoin_kyc' && (
-                                <span className="text-amber-300/90">USD+ (KYC)</span>
-                              )}
-                              {dep.is_trading_halted && (
-                                <span className="text-rose-400">Halted</span>
-                              )}
-                            </div>
-                          </div>
-                        </button>
-
-                        {/* Middle: Key Numbers */}
-                        <div className="flex items-center gap-4 font-mono text-xs tabular-nums">
-                          <div className="text-right">
-                            <div className="font-semibold text-white">
-                              {dep.all_tvl_usd > 0 ? formatUsd(dep.all_tvl_usd) : 'Catalog'}
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              {dep.observed_pool_count > 0
-                                ? `${formatUsd(dep.all_volume_24h_usd)} vol · ${dep.observed_pool_count}p`
-                                : dep.implied_market_cap_usd
-                                  ? `MCap ${formatUsd(dep.implied_market_cap_usd)}`
-                                  : 'No pools'}
-                            </div>
-                          </div>
-
-                          {/* Right: Quick Actions */}
-                          <div className="flex items-center gap-1">
-                            {isEvm && (
-                              <Link
-                                to="/trade"
-                                search={{ ticker: underlying.ticker, deploymentId: dep.id }}
-                                className="inline-flex items-center gap-1 rounded-md border border-pink-500/35 bg-pink-500/12 px-2 py-1 font-sans text-[11px] font-semibold text-pink-200 transition hover:bg-pink-500/22"
-                              >
-                                <Sparkles className="h-2.5 w-2.5" /> Trade
-                              </Link>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => copyAddr(dep.contract_address)}
-                              title="Copy contract address"
-                              className="rounded-md p-1 text-slate-500 transition hover:bg-slate-800 hover:text-white"
-                            >
-                              {copiedAddr === dep.contract_address ? (
-                                <Check className="h-3.5 w-3.5 text-emerald-400" />
-                              ) : (
-                                <Copy className="h-3.5 w-3.5" />
-                              )}
-                            </button>
-                            <a
-                              href={explorerUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              title="View contract on explorer"
-                              className="rounded-md p-1 text-slate-500 transition hover:bg-slate-800 hover:text-sky-300"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                            </a>
-                            <button
-                              type="button"
-                              onClick={() => setExpandedDepId(isExpanded ? null : dep.id)}
-                              aria-label="Toggle deployment details"
-                              className="rounded-md p-1 text-slate-500 transition hover:bg-slate-800 hover:text-slate-200"
-                            >
-                              {isExpanded ? (
-                                <ChevronUp className="h-3.5 w-3.5" />
-                              ) : (
-                                <ChevronDown className="h-3.5 w-3.5" />
-                              )}
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Expandable Secondary Telemetry */}
-                      {isExpanded && (
-                        <div className="mt-2.5 rounded-xl border border-slate-800/70 bg-[#0b1117] p-3 text-[11px] space-y-2">
-                          <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4 font-mono tabular-nums">
-                            <div>
-                              <div className="font-sans text-[10px] text-slate-500">
-                                {dep.canonical_stablecoin_symbol} TVL
-                              </div>
-                              <div className="text-white">{formatUsd(dep.stable_tvl_usd)}</div>
-                            </div>
-                            <div>
-                              <div className="font-sans text-[10px] text-slate-500">Supply / MCap</div>
-                              <div className="text-white">
-                                {dep.raw_total_supply !== null
-                                  ? formatNumber(dep.raw_total_supply, 1)
-                                  : '—'}{' '}
-                                {dep.implied_market_cap_usd && (
-                                  <span className="text-slate-400">
-                                    ({formatUsd(dep.implied_market_cap_usd)})
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                            <div>
-                              <div className="font-sans text-[10px] text-slate-500">Spot vs Ref</div>
-                              <div className="text-white">
-                                {formatPrice(
-                                  dep.largest_stable_price_usd ?? dep.largest_pool_price_usd,
-                                )}
-                                {dep.price_vs_reference_bps !== null && (
-                                  <span className="ml-1 text-slate-400">
-                                    ({formatBps(dep.price_vs_reference_bps)})
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                            <div>
-                              <div className="font-sans text-[10px] text-slate-500">Multiplier</div>
-                              <div className="text-emerald-300">
-                                {formatMultiplier(dep.ui_multiplier)}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/70 pt-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <DividendChip
-                                mode={dep.dividend_mode}
-                                label={dep.dividend_chip_label}
-                                multiplier={dep.ui_multiplier}
-                                compact
-                              />
-                              <span className="text-slate-500">
-                                Status:{' '}
-                                <span className="text-slate-300">
-                                  {dep.is_trading_halted
-                                    ? 'Halted'
-                                    : dep.redeem_paused
-                                      ? 'Redeem Paused'
-                                      : 'Active'}
-                                </span>
-                                {' · '}RPC {formatRelativeTime(dep.onchain_synced_at)}
-                              </span>
-                            </div>
-                            {dep.largest_pool_pair_url && (
-                              <a
-                                href={dep.largest_pool_pair_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 text-emerald-300 hover:underline"
-                              >
-                                Top Pool <ExternalLink className="h-3 w-3" />
-                              </a>
-                            )}
-                          </div>
-
-                          {dep.underlying_daily_volume_shares !== null && (
-                            <p className="text-[10px] text-slate-500">
-                              Underlying TradFi daily volume:{' '}
-                              <span className="font-mono text-slate-300">
-                                {formatNumber(dep.underlying_daily_volume_shares, 0)} shares
-                              </span>{' '}
-                              (separate from DEX volume).
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </section>
-
-          {/* 2. Unified Tabbed Deep-Dive Section (Pools · Route Helper · Dividends · Rules · History) */}
-          <section className="rounded-2xl border border-slate-800/80 bg-[#101822]">
-            <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-800/80 px-3 pt-2">
-              {tabs.map((t) => (
+        {/* Details */}
+        <section aria-label="Details" className="min-w-0 overflow-hidden rounded-xl border border-line bg-surface lg:col-start-1">
+          <div role="tablist" aria-label="Details" className="no-scrollbar flex gap-6 overflow-x-auto border-b border-row px-4 sm:px-6">
+            {tabs.map((t) => {
+              const on = tab === t.id
+              return (
                 <button
-                  key={t.key}
+                  key={t.id}
                   type="button"
-                  onClick={() => setActiveTab(t.key)}
-                  className={`whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
-                    activeTab === t.key
-                      ? 'border-emerald-400 text-white'
-                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                  role="tab"
+                  id={`tab-${t.id}`}
+                  aria-selected={on}
+                  aria-controls={`panel-${t.id}`}
+                  onClick={() => setTab(t.id)}
+                  className={`flex h-[46px] shrink-0 items-center gap-1.5 border-0 border-b-2 bg-transparent p-0 text-[13px] font-medium ${
+                    on ? 'border-ink text-ink' : 'border-transparent text-dim hover:text-ink'
                   }`}
                 >
                   {t.label}
+                  {t.n != null && <span className="num text-muted">{t.n}</span>}
                 </button>
+              )
+            })}
+          </div>
+          <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="px-4 py-4 sm:px-6">
+            {tab === 'pools' && <AllPairsTable pools={pools} orderSizeUsd={usd} onSwapPool={swapFromPool} />}
+            {tab === 'dividends' && (
+              <DividendSimulator ticker={ticker} deployments={deployments} issuers={issuers} referencePrice={summary.ref} />
+            )}
+            {tab === 'rules' && <IssuerRules issuers={issuers} deployments={deployments} />}
+            {tab === 'contracts' && <TokenContracts deployments={deployments} />}
+            {tab === 'history' &&
+              (history.data ? (
+                <TrendChart snapshots={history.data} />
+              ) : (
+                <p className="m-0 text-[13px] text-dim">{history.isError ? 'History is unavailable right now.' : 'Loading history…'}</p>
               ))}
-            </div>
+          </div>
+        </section>
 
-            <div className="p-4">
-              {activeTab === 'pools' && (
-                <AllPairsTable
-                  pools={pools}
-                  orderSizeUsd={orderSize}
-                  onSwapPool={hasEvmDeployment ? handleSwapFromPool : undefined}
-                />
-              )}
-
-              {activeTab === 'route' && (
-                <DecisionHelper
-                  ticker={underlying.ticker}
-                  initialDecision={default_decision}
-                  orderSize={orderSize}
-                  onOrderSizeChange={setOrderSize}
-                  preferNoKyc={preferNoKyc}
-                  onPreferNoKycChange={setPreferNoKyc}
-                  dividendPref={dividendPref}
-                  onDividendPrefChange={setDividendPref}
-                  jurisdiction={jurisdiction}
-                  onJurisdictionChange={setJurisdiction}
-                  onTradeRoute={
-                    hasEvmDeployment
-                      ? (deploymentId) => goToTrade({ deploymentId })
-                      : undefined
-                  }
-                />
-              )}
-
-              {activeTab === 'dividends' && (
-                <DividendSimulator
-                  ticker={underlying.ticker}
-                  deployments={deployments}
-                  issuers={issuers}
-                  referencePrice={refPrice}
-                />
-              )}
-
-              {activeTab === 'rules' && (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-                    <span>Minting, redemption, custody &amp; geo rules for {underlying.ticker} issuers.</span>
-                    <Link
-                      to="/issuers"
-                      className="inline-flex items-center gap-1 font-medium text-sky-300 hover:underline"
-                    >
-                      Secondary vs Primary guide <ArrowRight className="h-3 w-3" />
-                    </Link>
-                  </div>
-
-                  <div className="divide-y divide-slate-800/60 rounded-xl border border-slate-800/80 bg-[#0b1117]">
-                    {issuers.map((iss) => (
-                      <div key={iss.id} className="p-3.5 text-xs space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <span className="font-semibold text-white">{iss.name}</span>
-                            <span className="ml-1.5 text-[11px] text-slate-500">
-                              {iss.legal_entity}
-                            </span>
-                          </div>
-                          <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-                            <ShieldCheck className="h-3 w-3 text-emerald-400" />
-                            {iss.custodian}
-                          </span>
-                        </div>
-
-                        <div className="grid gap-2.5 md:grid-cols-3 text-[11px]">
-                          <div>
-                            <div className="font-medium text-slate-400">Buying / Minting</div>
-                            <p className="mt-0.5 leading-relaxed text-slate-300">
-                              {iss.buying_minting_summary}
-                            </p>
-                          </div>
-                          <div>
-                            <div className="font-medium text-slate-400">Selling / Redemption</div>
-                            <p className="mt-0.5 leading-relaxed text-slate-300">
-                              {iss.selling_redemption_summary}
-                            </p>
-                          </div>
-                          <div>
-                            <div className="font-medium text-slate-400">Backing &amp; Geo</div>
-                            <p className="mt-0.5 leading-relaxed text-slate-300">
-                              {iss.legal_claim_type}
-                            </p>
-                            <p className="mt-0.5 text-amber-300/85">{iss.geographic_restrictions}</p>
-                          </div>
-                        </div>
-
-                        {iss.source_links.length > 0 && (
-                          <div className="flex flex-wrap gap-3 pt-1">
-                            {iss.source_links.map((l) => (
-                              <a
-                                key={l.url}
-                                href={l.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 text-[11px] text-sky-300 hover:underline"
-                              >
-                                {l.label} <ExternalLink className="h-2.5 w-2.5" />
-                              </a>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {activeTab === 'history' && <TrendChart snapshots={snapshots} />}
-            </div>
-          </section>
+        {/* Facts for readers and answer engines */}
+        <section aria-labelledby="facts-h" className="min-w-0 rounded-xl border border-line bg-surface px-4 py-5 sm:px-6 lg:col-start-1">
+          <h2 id="facts-h" className="m-0 text-base font-semibold">
+            Tokenized {ticker}: quick facts
+          </h2>
+          <dl className="m-0 mt-4 grid gap-4 md:grid-cols-2">
+            {facts.faq.map((item) => (
+              <div key={item.q}>
+                <dt className="text-[13px] font-semibold text-ink">{item.q}</dt>
+                <dd className="m-0 mt-1 text-[13px] leading-relaxed text-dim">{item.a}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="m-0 mt-4 text-xs text-muted">
+            {lastSync && <span suppressHydrationWarning>Pool data updated {formatRelativeTime(lastSync)}. </span>}
+            <Link to="/methodology" className="text-dim hover:text-ink">
+              How we measure liquidity and rank venues
+            </Link>
+          </p>
+        </section>
       </div>
     </div>
   )

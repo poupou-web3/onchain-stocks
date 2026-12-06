@@ -1,28 +1,90 @@
 @import "tailwindcss";
 
+/*
+ * StockChain design tokens (redesign, Dec 2026).
+ * Neutral greys carry the UI; colour is reserved for chains, buy/sell and warnings.
+ * Chain colours live in src/lib/chains.ts and are applied inline.
+ */
 @theme {
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: #0a0c10;
+  --color-surface: #0f1217;
+  --color-raised: #151922;
+  --color-hover: #11151c;
+  --color-selected: #141922;
+  --color-chip: #1e242e;
+  --color-pop: #1a1f29;
+
+  --color-line: #1e242e;
+  --color-row: #1a1f28;
+  --color-edge: #232a35;
+  --color-strong: #2a3240;
+  --color-focus: #4a5466;
+  --color-pop-line: #3a4352;
+
+  --color-ink: #e8ecf1;
+  --color-mono: #c9d1db;
+  --color-dim: #a3adbb;
+  --color-muted: #7d8796;
+  --color-faint: #5c6675;
+
+  --color-up: #3dd68c;
+  --color-up-bg: #12301f;
+  --color-up-line: #1f4d33;
+  --color-down: #f7616b;
+  --color-down-bg: #3a1518;
+  --color-warn: #ff9f5a;
+  --color-warn-soft: #ffb27a;
+  --color-warn-line: #4d3220;
+  --color-warn-bg: #1d140d;
 }
 
 :root {
   color-scheme: dark;
 }
 
-html,
-body {
-  background-color: #0b1117;
-  color: #e6edf3;
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
+/* Element defaults sit in the base layer so Tailwind utilities (text-*, underline, rounded-*) win. */
+@layer base {
+  html,
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
 }
 
+/* Every number in tables and KPIs lines up. */
+.num,
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Safe area helpers for mobile iOS/Android standalone PWA */
+/* Safe area helpers for the mobile PWA */
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
@@ -31,18 +93,52 @@ body {
   padding-top: env(safe-area-inset-top);
 }
 
-/* Subtle dark scrollbar */
+/* Horizontal scrollers keep wide tables usable on small screens. */
+.scroll-x {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Bar tooltips: shown on hover and keyboard focus. */
+.bar-wrap {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  height: 100%;
+}
+.bar-wrap > .bar-tip {
+  display: none;
+}
+.bar-wrap:hover > .bar-tip,
+.bar-wrap:focus-visible > .bar-tip {
+  display: flex;
+}
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #0b1117;
+  background: var(--color-canvas);
 }
 ::-webkit-scrollbar-thumb {
-  background: #243242;
+  background: var(--color-strong);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #33465c;
+  background: var(--color-focus);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

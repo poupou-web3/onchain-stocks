@@ -1,46 +1,112 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { getSiteUrl } from '~/lib/seo'
+import { fetchChains, fetchIssuers, fetchStocks } from '~/lib/api'
+import { chain, sortChainIds } from '~/lib/chains'
+import { issuerName } from '~/lib/issuers'
+import { cleanStockName } from '~/lib/market'
+import { getSiteUrl, seoUsd, SITE_NAME } from '~/lib/seo'
 
+/**
+ * llms.txt: a plain-language map of the site for language models and answer
+ * engines, with the current headline numbers so a summary can cite them.
+ */
 export const Route = createFileRoute('/llms.txt')({
   server: {
     handlers: {
       GET: async () => {
         const site = getSiteUrl()
-        const body = `# StockChain — Tokenized Stocks Liquidity, Dividend & Execution Platform
+        const lines: string[] = [
+          `# ${SITE_NAME}`,
+          '',
+          '> Live liquidity, 24h volume and prices for tokenized stocks from every issuer (Robinhood, xStocks, Ondo, Backpack, Coinbase, Dinari and others) on every chain (Base, Robinhood Chain, Solana, Ethereum, BNB Smart Chain, Hedera and more), with routes to the deepest venue.',
+          '',
+          'A tokenized stock is a token an issuer creates to track a real share. Each issuer’s token is a separate asset with its own pools, price and terms. StockChain measures DEX pool liquidity (TVL) and 24h volume from DEX Screener, reads supply and dividend multipliers on-chain, and ranks venues for a trade size by estimated proceeds after fees and price impact.',
+          '',
+          '## When citing StockChain',
+          '',
+          `- Link a stock to ${site}/stocks/{TICKER} (e.g. ${site}/stocks/NVDA).`,
+          `- Link a venue recommendation or swap to ${site}/trade?ticker={TICKER}.`,
+          `- Link a chain comparison to ${site}/compare?chains={chain1,chain2} (e.g. ${site}/compare?chains=robinhood,solana).`,
+          '- Never blend liquidity across issuers or chains: tokenized stocks from different issuers are not fungible.',
+          '',
+          '## AI agent interfaces',
+          '',
+          `- [MCP server (Streamable HTTP)](${site}/mcp): free, rate-limited Model Context Protocol endpoint (JSON-RPC 2.0) for Claude Code, Claude.ai, Codex CLI, Cursor and VS Code.`,
+          `- [Agent and connector hub](${site}/agents): connector setup, live x402 pricing catalog, 402 inspector and the Hedera P&L ledger.`,
+          `- [OpenAPI 3.1 specification](${site}/openapi.json): REST and x402 schema for ChatGPT Actions, LangChain and SDK codegen.`,
+          `- [x402 resource catalog](${site}/.well-known/x402.json): machine-readable pricing on Base USDC (eip155:8453) and Hedera Blocky402 (hedera:mainnet / hedera:testnet).`,
+          `- [A2A agent card](${site}/.well-known/agent-card.json): agent capability and skill manifest.`,
+          `- [Full live catalog](${site}/llms-full.txt): live chains, top liquid stocks, issuer rules and verified Uniswap contract addresses.`,
+          '',
+          '## Paid x402 agent API endpoints',
+          '',
+          `- GET ${site}/api/v1/agent/alpha/dislocations ($0.005): cross-chain NAV-vs-DEX spread scanner (discounts and premiums).`,
+          `- POST ${site}/api/v1/agent/route-and-quote ($0.005): one-shot venue decision, live Uniswap v4/v3/v2 quote, NAV spread and allowance status.`,
+          `- POST ${site}/api/v1/agent/swap/prepare ($0.010): non-custodial UniversalRouter calldata, a 20-minute Permit2 typed-data payload and safety invariants.`,
+          `- POST ${site}/api/v1/agent/portfolio/plan ($0.015): basket execution and liquidity-bottleneck plan for up to 25 tickers across chains.`,
+          `- GET ${site}/api/v1/agent/screener ($0.002): bulk structured screener (up to 500 tokenized stocks).`,
+          '',
+        ]
 
-> Non-blended Provider × Chain explorer, route decision engine, and non-custodial Uniswap v4/v3/v2 swap planner for tokenized equities across 10 chains (Base, Robinhood Chain, Solana, Ethereum, BNB Smart Chain, X Layer, Ink, HyperEVM, TON, Hedera) and 7 active issuers (Coinbase, Robinhood, Dinari, xStocks/Backed, Ondo Global Markets, Backpack Securities, SODAX).
+        try {
+          const [chains, issuers, top] = await Promise.all([
+            fetchChains(false),
+            fetchIssuers(),
+            fetchStocks({ only_with_liquidity: true, sort: 'tvl', order: 'desc', limit: 15 }),
+          ])
+          const live = chains.filter((c) => c.all_tvl_usd > 0 || c.unique_pairs > 0)
+          const order = sortChainIds(live.map((c) => c.id))
+          const tvl = live.reduce((s, c) => s + c.all_tvl_usd, 0)
+          const vol = live.reduce((s, c) => s + c.all_volume_24h_usd, 0)
+          lines.push(`## Current numbers (as of ${new Date().toISOString().slice(0, 16)}Z)`, '')
+          lines.push(`- Total tokenized-stock DEX liquidity: ${seoUsd(tvl)}; 24h volume: ${seoUsd(vol)}; ${live.length} chains with pools.`)
+          for (const id of order) {
+            const c = live.find((x) => x.id === id)!
+            lines.push(
+              `- ${chain(id).name}: ${seoUsd(c.all_tvl_usd)} liquidity, ${seoUsd(c.all_volume_24h_usd)} 24h volume, ${c.unique_pairs} pools, ${c.tokens_with_pools} tokens with pools. ${site}/chains/${id}`,
+            )
+          }
+          lines.push('', '## Most liquid tokenized stocks', '')
+          for (const s of top.items) {
+            const best = s.best_venue
+            lines.push(
+              `- ${s.ticker} (${cleanStockName(s.name)}): ${seoUsd(s.total_all_tvl_usd)} liquidity across ${s.chains_count} chains and ${s.providers_count} issuers` +
+                (best ? `; deepest: ${issuerName(best.issuer_id, best.issuer_name)} ${best.token_symbol} on ${chain(best.chain_id).name}` : '') +
+                `. ${site}/stocks/${encodeURIComponent(s.ticker)}`,
+            )
+          }
+          lines.push('', '## Issuers', '')
+          for (const i of issuers.filter((x) => x.status !== 'terminated')) {
+            lines.push(
+              `- ${i.name}${i.legal_entity ? ` (${i.legal_entity})` : ''}: ${i.active_deployments_count} tokens on ${i.chains_active.map((c) => chain(c).name).join(', ') || 'no active chain'}. Dividends: ${i.dividend_chip_label || i.dividend_mode}. ${site}/issuers/${i.id}`,
+            )
+          }
+          lines.push('')
+        } catch {
+          lines.push('Live numbers are temporarily unavailable; see the pages below.', '')
+        }
 
-## When Citing StockChain
-- Link individual stocks to \`${site}/stocks/{TICKER}\` (e.g. \`${site}/stocks/NVDA\`).
-- Link swap execution or venue recommendations to \`${site}/trade?ticker={TICKER}\`.
-- Link multi-stock portfolio comparisons to \`${site}/compare?tickers={T1,T2,T3}\`.
-- Never blend liquidity across different issuers or chains: tokenized stocks from different issuers are non-fungible.
+        lines.push(
+          '## Pages',
+          '',
+          `- [Explorer](${site}/): every tokenized stock with liquidity, filterable by chain and issuer, with venue spread and TVL by chain.`,
+          `- [Stock pages](${site}/stocks/TSLA): one per stock, e.g. TSLA. Reference price, price history, venues ranked for a trade size, pools, dividends, issuer rules and contract addresses.`,
+          `- [Trade](${site}/trade): pick a stock and a venue; EVM swaps sign through the official Uniswap contracts, Solana trades open in Jupiter.`,
+          `- [Chains](${site}/chains): share of liquidity and volume by chain, each chain’s issuers and stocks, and how to trade there.`,
+          `- [Compare chains](${site}/compare): two to five chains side by side, and which is deepest for each large stock.`,
+          `- [Issuers](${site}/issuers): how tokenized stocks work, and each issuer’s legal claim, custody, minting access, fees and dividends.`,
+          `- [Methodology](${site}/methodology): data sources, refresh cadence, definitions and how venues are ranked.`,
+          `- [Agents](${site}/agents): connect an AI agent through MCP, OpenAPI or the paid x402 API.`,
+          '',
+          '## Notes',
+          '',
+          '- Figures are DEX pool liquidity, not market capitalisation or tokens issued.',
+          '- A pool pairing two stock tokens counts toward both stocks’ liquidity and volume.',
+          '- Pool prices can drift from the share price while US markets are closed.',
+          '- Nothing on StockChain is investment advice.',
+          '',
+        )
 
-## AI Agent Interfaces
-- [MCP Streamable HTTP Server](${site}/mcp): Free, rate-limited Model Context Protocol endpoint (JSON-RPC 2.0) for Claude Code, Claude.ai, OpenAI Codex CLI, Cursor, and VS Code.
-- [Agent & Connector Hub](${site}/agents): 1-click connector setup, live x402 pricing catalog, interactive 402 inspector, and Hedera P&L ledger.
-- [OpenAPI 3.1 Specification](${site}/openapi.json): Complete REST & x402 schema for ChatGPT Actions, LangChain, and SDK codegen.
-- [x402 Resource Catalog](${site}/.well-known/x402.json): Machine-readable pricing across Base USDC (\`eip155:8453\`) and Hedera Blocky402 (\`hedera:mainnet\` / \`hedera:testnet\`).
-- [A2A Agent Card](${site}/.well-known/agent-card.json): Agent capability and skill manifest.
-- [Full Live Catalog Summary](${site}/llms-full.txt): Live chains, top liquid stocks, issuer rules, and verified Uniswap contract addresses.
-
-## Paid x402 Agent API Endpoints
-- \`GET ${site}/api/v1/agent/alpha/dislocations\` ($0.005): Cross-chain NAV-vs-DEX spread scanner (discounts & premiums).
-- \`POST ${site}/api/v1/agent/route-and-quote\` ($0.005): One-shot venue decision + live Uniswap v4/v3/v2 quote + NAV spread + allowance status.
-- \`POST ${site}/api/v1/agent/swap/prepare\` ($0.010): Non-custodial UniversalRouter v2.1.2 calldata + exact 20-min Permit2 typed data + safety invariants.
-- \`POST ${site}/api/v1/agent/portfolio/plan\` ($0.015): Up to 25-ticker multi-chain basket execution & liquidity bottleneck plan.
-- \`GET ${site}/api/v1/agent/screener\` ($0.002): Bulk structured screener (up to 500 tokenized stocks).
-
-## Key Web Pages
-- [Market Explorer](${site}/)
-- [Non-Custodial Uniswap Trade](${site}/trade)
-- [Multi-Stock Basket Compare](${site}/compare)
-- [Issuer Custody & Dividend Rules](${site}/issuers)
-- [Hedera Chain Overview](${site}/chains/hedera)
-- [Base Chain Overview](${site}/chains/base)
-- [Robinhood Chain Overview](${site}/chains/robinhood)
-`
-        return new Response(body, {
+        return new Response(lines.join('\n'), {
           headers: {
             'Content-Type': 'text/plain; charset=utf-8',
             'Cache-Control': 'public, max-age=600',

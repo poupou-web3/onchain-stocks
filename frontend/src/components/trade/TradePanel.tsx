@@ -358,8 +358,8 @@ function EstimatePanel({
         </span>
         <span>
           {isJupiter
-            ? `Jupiter opens with ${payAsset} → ${outAsset} selected. You sign in ${m.wallet}. StockChain does not sign Solana swaps yet.`
-            : `Trade this venue through ${m.route} in ${m.wallet}. StockChain lists it for research and does not sign swaps on ${m.name}.`}
+            ? `Jupiter opens with ${payAsset} → ${outAsset} selected. You sign in ${m.wallet}. Stocks 0nchain does not sign Solana swaps yet.`
+            : `Trade this venue through ${m.route} in ${m.wallet}. Stocks 0nchain lists it for research and does not sign swaps on ${m.name}.`}
         </span>
       </p>
     </>

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Lightweight Hedera Consensus Service (HCS) revenue & cost ledger publisher and x402 Blocky402 test client for StockChain Service Agent (zero trading).",
+  "description": "Lightweight Hedera Consensus Service (HCS) revenue & cost ledger publisher and x402 Blocky402 test client for Stocks 0nchain Service Agent (zero trading).",
   "scripts": {
     "setup-topic": "tsx src/setup-topic.ts",
     "publish-ledger": "tsx src/publish-ledger.ts",

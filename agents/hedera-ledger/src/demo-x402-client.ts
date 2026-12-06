@@ -33,7 +33,7 @@ interface PaymentRequired {
 
 /**
  * End-to-end x402 + MCP client demo:
- * 1. Discovers StockChain's MCP tools via POST /mcp
+ * 1. Discovers Stocks 0nchain's MCP tools via POST /mcp
  * 2. Calls GET /api/v1/agent/alpha/dislocations and decodes the 402 PAYMENT-REQUIRED header
  * 3. If PAYER_HEDERA_ACCOUNT_ID + PAYER_HEDERA_PRIVATE_KEY are set and a Hedera rail is
  *    offered with a Blocky402 feePayer, signs a gasless Hedera TransferTransaction locally

@@ -1,6 +1,6 @@
 {
-  "name": "StockChain: tokenized stocks on every chain",
-  "short_name": "StockChain",
+  "name": "Stocks 0nchain: tokenized stocks on every chain",
+  "short_name": "Stocks 0nchain",
   "description": "See where the liquidity is for tokenized stocks from every issuer on every chain, then trade at the deepest venue.",
   "start_url": "/",
   "display": "standalone",

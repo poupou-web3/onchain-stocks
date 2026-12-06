@@ -1,8 +1,8 @@
-# StockChain Hedera Service-Agent Ledger (`agents/hedera-ledger`)
+# Stocks 0nchain Hedera Service-Agent Ledger (`agents/hedera-ledger`)
 
-Lightweight, **non-trading** Hedera Consensus Service (HCS) publisher and x402 Blocky402 client for StockChain's Service Agent:
+Lightweight, **non-trading** Hedera Consensus Service (HCS) publisher and x402 Blocky402 client for Stocks 0nchain's Service Agent:
 
-- **Zero trading / zero hot-wallet DeFi execution:** StockChain earns x402 data/planning fees on Base USDC and Hedera (via Blocky402), pays real operating outlays (HCS topic fees + optional inference/data expenses), and logs a transparent P&L ledger to HCS verifiable on HashScan.
+- **Zero trading / zero hot-wallet DeFi execution:** Stocks 0nchain earns x402 data/planning fees on Base USDC and Hedera (via Blocky402), pays real operating outlays (HCS topic fees + optional inference/data expenses), and logs a transparent P&L ledger to HCS verifiable on HashScan.
 - **Honest counterparty books:** Builder/internal wallets listed in `X402_INTERNAL_PAYERS` are automatically excluded from external counterparty revenue.
 
 ## Usage

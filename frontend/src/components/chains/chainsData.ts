@@ -67,7 +67,7 @@ export function chainFacts(index: MarketIndex, slug: string): ChainFacts | null 
   const faq: ChainFacts['faq'] = [
     {
       q: `How much tokenized stock liquidity is on ${m.name}?`,
-      a: `${formatUsd(c.tvl)} across ${c.pools.toLocaleString('en-US')} pools, ${pct(c.tvl, totalTvl)} of the tokenized-stock liquidity StockChain tracks. That ranks ${m.name} #${rank} of ${chains.length} chains. Its pools traded ${formatUsd(c.vol)} in the last 24 hours.`,
+      a: `${formatUsd(c.tvl)} across ${c.pools.toLocaleString('en-US')} pools, ${pct(c.tvl, totalTvl)} of the tokenized-stock liquidity Stocks 0nchain tracks. That ranks ${m.name} #${rank} of ${chains.length} chains. Its pools traded ${formatUsd(c.vol)} in the last 24 hours.`,
     },
   ]
   if (issuers.length > 0) {
@@ -86,10 +86,10 @@ export function chainFacts(index: MarketIndex, slug: string): ChainFacts | null 
     q: `How do I trade tokenized stocks on ${m.name}?`,
     a:
       m.swap === 'uniswap'
-        ? `Connect any EVM wallet. StockChain quotes Uniswap v4, v3 and v2 pools and you sign the swap through the official Universal Router, paying in ${m.stable} or another listed token.`
+        ? `Connect any EVM wallet. Stocks 0nchain quotes Uniswap v4, v3 and v2 pools and you sign the swap through the official Universal Router, paying in ${m.stable} or another listed token.`
         : m.swap === 'jupiter'
-          ? `Use ${m.wallet}. StockChain ranks every Solana venue and opens Jupiter with the pair selected; Jupiter routes across all Solana pools.`
-          : `StockChain lists ${m.name} for research. Trade through ${m.route} in ${m.wallet}.`,
+          ? `Use ${m.wallet}. Stocks 0nchain ranks every Solana venue and opens Jupiter with the pair selected; Jupiter routes across all Solana pools.`
+          : `Stocks 0nchain lists ${m.name} for research. Trade through ${m.route} in ${m.wallet}.`,
   })
 
   return {

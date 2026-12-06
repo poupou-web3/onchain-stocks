@@ -29,8 +29,8 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       { name: 'color-scheme', content: 'dark' },
       { name: 'apple-mobile-web-app-capable', content: 'yes' },
       { name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent' },
-      { name: 'application-name', content: 'StockChain' },
-      { title: 'StockChain: tokenized stocks on every chain' },
+      { name: 'application-name', content: 'Stocks 0nchain' },
+      { title: 'Stocks 0nchain: tokenized stocks on every chain' },
       {
         name: 'description',
         content:

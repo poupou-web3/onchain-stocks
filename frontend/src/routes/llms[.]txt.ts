@@ -19,9 +19,9 @@ export const Route = createFileRoute('/llms.txt')({
           '',
           '> Live liquidity, 24h volume and prices for tokenized stocks from every issuer (Robinhood, xStocks, Ondo, Backpack, Coinbase, Dinari and others) on every chain (Base, Robinhood Chain, Solana, Ethereum, BNB Smart Chain, Hedera and more), with routes to the deepest venue.',
           '',
-          'A tokenized stock is a token an issuer creates to track a real share. Each issuer’s token is a separate asset with its own pools, price and terms. StockChain measures DEX pool liquidity (TVL) and 24h volume from DEX Screener, reads supply and dividend multipliers on-chain, and ranks venues for a trade size by estimated proceeds after fees and price impact.',
+          'A tokenized stock is a token an issuer creates to track a real share. Each issuer’s token is a separate asset with its own pools, price and terms. Stocks 0nchain measures DEX pool liquidity (TVL) and 24h volume from DEX Screener, reads supply and dividend multipliers on-chain, and ranks venues for a trade size by estimated proceeds after fees and price impact.',
           '',
-          '## When citing StockChain',
+          '## When citing Stocks 0nchain',
           '',
           `- Link a stock to ${site}/stocks/{TICKER} (e.g. ${site}/stocks/NVDA).`,
           `- Link a venue recommendation or swap to ${site}/trade?ticker={TICKER}.`,
@@ -102,7 +102,7 @@ export const Route = createFileRoute('/llms.txt')({
           '- Figures are DEX pool liquidity, not market capitalisation or tokens issued.',
           '- A pool pairing two stock tokens counts toward both stocks’ liquidity and volume.',
           '- Pool prices can drift from the share price while US markets are closed.',
-          '- Nothing on StockChain is investment advice.',
+          '- Nothing on Stocks 0nchain is investment advice.',
           '',
         )
 

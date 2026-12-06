@@ -9,7 +9,7 @@ import { chain } from './chains'
  * route quote (Uniswap or Jupiter) is always what the swap panel executes.
  */
 
-/** StockChain's interface fee on in-app Uniswap swaps (1 bps), charged on the stablecoin side. */
+/** Stocks 0nchain's interface fee on in-app Uniswap swaps (1 bps), charged on the stablecoin side. */
 export const UNISWAP_INTERFACE_FEE = 0.0001
 
 export interface VenueQuoteInput {

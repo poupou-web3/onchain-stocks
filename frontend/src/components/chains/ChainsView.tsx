@@ -65,8 +65,8 @@ export function ChainsView({ index, slug, profile }: { index: MarketIndex; slug:
     m.swap === 'uniswap'
       ? 'Swaps go through the official Uniswap contracts (Universal Router 2.1.2). Your wallet signs every trade.'
       : m.swap === 'jupiter'
-        ? 'StockChain ranks Solana venues and opens Jupiter with the pair selected. You sign in your Solana wallet; StockChain does not sign Solana swaps yet.'
-        : `StockChain tracks liquidity on ${m.name} for research. Trade through ${m.route}.`
+        ? 'Stocks 0nchain ranks Solana venues and opens Jupiter with the pair selected. You sign in your Solana wallet; Stocks 0nchain does not sign Solana swaps yet.'
+        : `Stocks 0nchain tracks liquidity on ${m.name} for research. Trade through ${m.route}.`
 
   return (
     <div className="flex flex-col gap-5 pb-10">
@@ -251,7 +251,7 @@ export function ChainsView({ index, slug, profile }: { index: MarketIndex; slug:
               <dd className="m-0 text-right">{m.route}</dd>
               <dt className="text-muted">Quote asset</dt>
               <dd className="m-0 text-right">{m.stable}</dd>
-              <dt className="text-muted">On StockChain</dt>
+              <dt className="text-muted">On Stocks 0nchain</dt>
               <dd className="m-0 text-right">
                 <StatusPill tone={status.tone}>{status.label}</StatusPill>
               </dd>

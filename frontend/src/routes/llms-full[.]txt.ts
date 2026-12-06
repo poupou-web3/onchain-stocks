@@ -43,7 +43,7 @@ export const Route = createFileRoute('/llms-full.txt')({
           )
           .join('\n')
 
-        const body = `# StockChain — Full Agent Reference
+        const body = `# Stocks 0nchain — Full Agent Reference
 
 Canonical Site: ${site}
 MCP Streamable HTTP: ${site}/mcp
@@ -53,7 +53,7 @@ A2A Agent Card: ${site}/.well-known/agent-card.json
 Hedera P&L Ledger: ${site}/api/v1/hedera/ledger
 
 ## Active Chains
-${chainLines.length ? chainLines.join('\n') : '- Base (8453), Robinhood Chain (4663), Solana, Ethereum (1), BSC (56), X Layer (196), Ink (57073), HyperEVM (999), TON, Hedera (295)'}
+${chainLines.length ? chainLines.join('\n') : '- Base (8453), Robinhood Chain (4663), Solana, Ethereum (1), BSC (56), Hedera (295)'}
 
 ## Active Issuers
 ${issuerLines.length ? issuerLines.join('\n') : '- Coinbase, Robinhood, Dinari, xStocks, Ondo Global Markets, Backpack Securities, SODAX'}

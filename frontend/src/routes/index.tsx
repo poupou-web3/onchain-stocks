@@ -82,7 +82,7 @@ export const Route = createFileRoute('/')({
               description:
                 'Pool liquidity (TVL), rolling 24-hour volume, prices and pool counts for tokenized stocks, counted per issuer and chain. Refreshed continuously from DEX Screener and on-chain reads.',
               url: absoluteUrl('/'),
-              creator: { '@type': 'Organization', name: 'StockChain' },
+              creator: { '@type': 'Organization', name: 'Stocks 0nchain' },
               isAccessibleForFree: true,
               dateModified: index!.generatedAt,
               variableMeasured: ['TVL (USD)', '24h volume (USD)', 'Pool count', 'Venue price (USD)'],
@@ -558,7 +558,7 @@ function ExplorerPage() {
         <p className="mt-4 text-xs text-muted">
           Updated {new Date(data.generatedAt).toUTCString().replace(' GMT', ' UTC')}. Method:{' '}
           <Link to="/methodology" className="text-dim underline-offset-2 hover:text-ink hover:underline">
-            how StockChain counts liquidity
+            how Stocks 0nchain counts liquidity
           </Link>
           .
         </p>

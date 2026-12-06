@@ -9,7 +9,7 @@ import { ChainLabel } from '~/components/ui/primitives'
 
 const FAQ = [
   {
-    q: 'Where does StockChain get its liquidity and volume numbers?',
+    q: 'Where does Stocks 0nchain get its liquidity and volume numbers?',
     a: 'From DEX Screener, for every pool that holds a tokenized stock, refreshed every few minutes. Token supply and dividend multipliers are read on-chain, and issuer terms come from each issuer’s own documentation.',
   },
   {
@@ -17,7 +17,7 @@ const FAQ = [
     a: 'The USD value of the assets sitting in its DEX pools, as DEX Screener reports it. It is liquidity you can trade against, not the number of tokens issued or the market value of the shares behind them.',
   },
   {
-    q: 'How does StockChain rank venues?',
+    q: 'How does Stocks 0nchain rank venues?',
     a: `It estimates what a trade of the size you enter would return at each venue, after the pool fee, a typical network fee, the ${(UNISWAP_INTERFACE_FEE * 100).toFixed(2)}% interface fee on in-app Uniswap swaps, and price impact, using only the liquidity that venue’s swap route can reach. The swap panel then fetches a live quote before you sign.`,
   },
   {
@@ -29,9 +29,9 @@ const FAQ = [
 export const Route = createFileRoute('/methodology')({
   head: () =>
     buildSeoHead({
-      title: 'Methodology: how StockChain measures tokenized stock liquidity',
+      title: 'Methodology: how Stocks 0nchain measures tokenized stock liquidity',
       description:
-        'Data sources, refresh cadence and definitions behind StockChain: pool liquidity (TVL), 24h volume, reference price, venue spread, and how trade estimates rank venues.',
+        'Data sources, refresh cadence and definitions behind Stocks 0nchain: pool liquidity (TVL), 24h volume, reference price, venue spread, and how trade estimates rank venues.',
       path: '/methodology',
       ogType: 'article',
       breadcrumbs: [{ name: 'Methodology', path: '/methodology' }],
@@ -39,7 +39,7 @@ export const Route = createFileRoute('/methodology')({
         {
           '@context': 'https://schema.org',
           '@type': 'TechArticle',
-          headline: 'How StockChain measures tokenized stock liquidity',
+          headline: 'How Stocks 0nchain measures tokenized stock liquidity',
           url: absoluteUrl('/methodology'),
           about: ['Tokenized stocks', 'Decentralized exchange liquidity', 'Trade cost estimation'],
           publisher: { '@id': `${absoluteUrl('/')}#organization` },
@@ -76,14 +76,14 @@ function MethodologyPage() {
       <header>
         <h1 className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] sm:text-[28px]">Methodology</h1>
         <p className="m-0 mt-1.5 text-dim">
-          Where every number on StockChain comes from, how often it changes, and what it does and does not tell you.
+          Where every number on Stocks 0nchain comes from, how often it changes, and what it does and does not tell you.
         </p>
       </header>
 
       <Section id="sources" title="Data sources">
         <p className="m-0">
           <strong>Pools, liquidity, volume and prices</strong> come from DEX Screener for every pool that holds a tokenized stock, on every chain
-          StockChain tracks. DEX Screener returns at most 30 pools per token; tokens that hit that cap are flagged, and their liquidity may be
+          Stocks 0nchain tracks. DEX Screener returns at most 30 pools per token; tokens that hit that cap are flagged, and their liquidity may be
           understated.
         </p>
         <p className="m-0">
@@ -125,7 +125,7 @@ function MethodologyPage() {
 
       <Section id="ranking" title="How venues are ranked">
         <p className="m-0">
-          For the trade size you enter, StockChain estimates what each venue returns. Each venue is modelled as one constant-product pool holding
+          For the trade size you enter, Stocks 0nchain estimates what each venue returns. Each venue is modelled as one constant-product pool holding
           half its reachable liquidity in USD and half in the token. The estimate subtracts the pool fee (the liquidity-weighted fee of the
           reachable pools, or 0.30% on EVM and 0.25% on Solana when unreported), a typical network fee and, for in-app Uniswap swaps, the{' '}
           {(UNISWAP_INTERFACE_FEE * 100).toFixed(2)}% interface fee, then applies price impact. Buys compare shares received, so dividend
@@ -166,8 +166,8 @@ function MethodologyPage() {
 
       <Section id="swaps" title="How swaps work">
         <p className="m-0">
-          StockChain never holds funds. On Base, Robinhood Chain, Ethereum and BNB Smart Chain your wallet signs a swap through the official
-          Uniswap Universal Router; token approvals go through Permit2 for the exact amount and expire after 20 minutes. On Solana, StockChain
+          Stocks 0nchain never holds funds. On Base, Robinhood Chain, Ethereum and BNB Smart Chain your wallet signs a swap through the official
+          Uniswap Universal Router; token approvals go through Permit2 for the exact amount and expire after 20 minutes. On Solana, Stocks 0nchain
           opens Jupiter with the pair selected and you sign in your Solana wallet. Other chains are listed for research only.
         </p>
       </Section>
@@ -176,7 +176,7 @@ function MethodologyPage() {
         <ul className="m-0 flex list-disc flex-col gap-1.5 pl-5">
           <li>Pool prices can drift from the share price while US markets are closed. Charts shade the regular session (9:30–16:00 New York time, weekdays); holidays are not shaded.</li>
           <li>Swapping in a pool needs only a wallet, but holding a token does not always carry the same rights as the share. Read each issuer’s terms.</li>
-          <li>Estimates are not quotes, and nothing on StockChain is investment advice.</li>
+          <li>Estimates are not quotes, and nothing on Stocks 0nchain is investment advice.</li>
         </ul>
       </Section>
 

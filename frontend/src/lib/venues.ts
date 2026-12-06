@@ -185,7 +185,7 @@ export function jupiterUrl(v: Pick<TradeVenue, 'address'>, side: 'buy' | 'sell')
   return `https://jup.ag/swap/${pair}`
 }
 
-/** Where to send someone who wants to trade a venue StockChain does not sign. */
+/** Where to send someone who wants to trade a venue Stocks 0nchain does not sign. */
 export function externalTradeUrl(v: TradeVenue, side: 'buy' | 'sell'): string | null {
   if (chain(v.chain).swap === 'jupiter') return jupiterUrl(v, side)
   return v.bestPool?.pair_url ?? v.deepestPool?.pair_url ?? v.deployment.largest_pool_pair_url ?? null

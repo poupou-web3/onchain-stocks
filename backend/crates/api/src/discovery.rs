@@ -12,8 +12,8 @@ pub async fn well_known_x402(State(state): State<AppState>) -> Json<Value> {
         obj.insert(
             "service".to_string(),
             json!({
-                "name": "StockChain Agent API",
-                "description": "Tokenized stock liquidity, NAV dislocation scanner, multi-chain portfolio planning, and non-custodial Uniswap UniversalRouter v2.1.2 swap preparation across 10 chains & 7 issuers.",
+                "name": "Stocks 0nchain Agent API",
+                "description": "Tokenized stock liquidity, NAV dislocation scanner, multi-chain portfolio planning, and non-custodial Uniswap UniversalRouter v2.1.2 swap preparation across 6 chains & 7 issuers.",
                 "homepage": state.site_url,
                 "docs_url": format!("{}/agents", state.site_url),
                 "mcp_url": format!("{}/mcp", state.site_url),
@@ -44,12 +44,12 @@ pub async fn well_known_agent_card(State(state): State<AppState>) -> Json<Value>
         });
 
     Json(json!({
-        "name": "StockChain Tokenized Stocks Agent",
-        "description": "Non-blended tokenized stock intelligence across 10 chains (Base, Robinhood Chain, Solana, Ethereum, BSC, X Layer, Ink, HyperEVM, TON, Hedera) and 7 issuers, plus non-custodial Uniswap UniversalRouter v2.1.2 swap preparation.",
+        "name": "Stocks 0nchain Tokenized Stocks Agent",
+        "description": "Non-blended tokenized stock intelligence across 6 chains (Base, Robinhood Chain, Solana, Ethereum, BSC, Hedera) and 7 issuers, plus non-custodial Uniswap UniversalRouter v2.1.2 swap preparation.",
         "url": state.site_url,
         "version": "1.0.0",
         "provider": {
-            "organization": "StockChain",
+            "organization": "Stocks 0nchain",
             "url": state.site_url
         },
         "capabilities": {
@@ -73,7 +73,7 @@ pub async fn well_known_agent_card(State(state): State<AppState>) -> Json<Value>
             {
                 "id": "tokenized-stock-research",
                 "name": "Tokenized Stock Liquidity & Dividend Intelligence",
-                "description": "Compare non-blended Provider x Chain liquidity, ERC-8056 dividend multipliers, and issuer custody/KYC rules across 10 chains."
+                "description": "Compare non-blended Provider x Chain liquidity, ERC-8056 dividend multipliers, and issuer custody/KYC rules across 6 chains."
             },
             {
                 "id": "nav-dislocation-scanner",
@@ -88,7 +88,7 @@ pub async fn well_known_agent_card(State(state): State<AppState>) -> Json<Value>
             {
                 "id": "portfolio-basket-planning",
                 "name": "Multi-Stock Basket Chain Planner (x402)",
-                "description": "Evaluate up to 25 tickers across 10 chains to find optimal chain coverage and weakest pool liquidity bottlenecks."
+                "description": "Evaluate up to 25 tickers across 6 chains to find optimal chain coverage and weakest pool liquidity bottlenecks."
             }
         ]
     }))
@@ -103,7 +103,7 @@ pub fn build_openapi_spec(site_url: &str, x402_mode: &str) -> Value {
         json!({
             "get": {
                 "operationId": "listStocks",
-                "summary": "Search and filter tokenized stocks across 10 chains & 7 issuers",
+                "summary": "Search and filter tokenized stocks across 6 chains & 7 issuers",
                 "parameters": [
                     { "name": "q", "in": "query", "schema": { "type": "string" } },
                     { "name": "chain", "in": "query", "schema": { "type": "string" } },
@@ -213,9 +213,9 @@ pub fn build_openapi_spec(site_url: &str, x402_mode: &str) -> Value {
     json!({
         "openapi": "3.1.0",
         "info": {
-            "title": "StockChain Agent & Tokenized Stocks API",
+            "title": "Stocks 0nchain Agent & Tokenized Stocks API",
             "version": "1.0.0",
-            "description": "Non-blended tokenized stock liquidity across 10 chains & 7 issuers, live Uniswap v4/v3/v2 execution quotes, Streamable HTTP MCP (/mcp), and x402 micropayment endpoints (Base USDC + Hedera Blocky402)."
+            "description": "Non-blended tokenized stock liquidity across 6 chains & 7 issuers, live Uniswap v4/v3/v2 execution quotes, Streamable HTTP MCP (/mcp), and x402 micropayment endpoints (Base USDC + Hedera Blocky402)."
         },
         "servers": [{ "url": site_url }],
         "paths": paths
@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn openapi_spec_contains_all_x402_agent_routes_with_402_responses() {
-        let spec = build_openapi_spec("https://stockchain.app", "enforced");
+        let spec = build_openapi_spec("https://stocks.0nchain.dev", "enforced");
         assert_eq!(spec["openapi"], "3.1.0");
         let paths = spec["paths"].as_object().unwrap();
         for route in X402RouteId::ALL {

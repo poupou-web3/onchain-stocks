@@ -115,10 +115,10 @@ impl X402RouteId {
     pub fn description(&self) -> &'static str {
         match self {
             Self::Screener => {
-                "Bulk structured tokenized-stock screener across all 10 chains & 7 issuers (non-blended Provider x Chain liquidity, multipliers, and spreads)."
+                "Bulk structured tokenized-stock screener across all 6 chains & 7 issuers (non-blended Provider x Chain liquidity, multipliers, and spreads)."
             }
             Self::Dislocations => {
-                "Live cross-chain NAV-vs-DEX price dislocation scanner ranking discounts and premiums across all 10 chains & 7 issuers."
+                "Live cross-chain NAV-vs-DEX price dislocation scanner ranking discounts and premiums across all 6 chains & 7 issuers."
             }
             Self::RouteAndQuote => {
                 "One-shot agent trade planner combining venue decision scoring, live Uniswap v4/v3/v2 quote, NAV spread diagnostics, and approval status."
@@ -1629,7 +1629,7 @@ mod tests {
         let challenge = svc
             .build_challenge(
                 X402RouteId::Dislocations,
-                "https://stockchain.app/api/v1/agent/alpha/dislocations".to_string(),
+                "https://stocks.0nchain.dev/api/v1/agent/alpha/dislocations".to_string(),
                 None,
             )
             .await;
@@ -1767,7 +1767,7 @@ mod tests {
         let v1_req = facilitator_payment_requirements(
             1,
             matched,
-            "https://stockchain.app/api/v1/agent/alpha/dislocations",
+            "https://stocks.0nchain.dev/api/v1/agent/alpha/dislocations",
             "desc",
         );
         assert_eq!(v1_req["network"], "base");
@@ -1799,7 +1799,7 @@ mod tests {
                 2,
                 &payload,
                 &reqs[0],
-                "https://stockchain.app/api/v1/agent/swap/prepare",
+                "https://stocks.0nchain.dev/api/v1/agent/swap/prepare",
                 "desc",
             )
             .await
@@ -1814,7 +1814,7 @@ mod tests {
                 2,
                 &payload,
                 &reqs[0],
-                "https://stockchain.app/api/v1/agent/swap/prepare",
+                "https://stocks.0nchain.dev/api/v1/agent/swap/prepare",
                 "desc",
             )
             .await
@@ -1871,10 +1871,10 @@ mod tests {
             sync_lock: Arc::new(Mutex::new(())),
             admin_token: None,
             rpc_health: Arc::new(Mutex::new(None)),
-            site_url: "https://stockchain.app".to_string(),
+            site_url: "https://stocks.0nchain.dev".to_string(),
             trust_proxy: false,
             origin_shared_secret: None,
-            turnstile: crate::turnstile::TurnstileService::from_env("https://stockchain.app"),
+            turnstile: crate::turnstile::TurnstileService::from_env("https://stocks.0nchain.dev"),
             analytics: crate::analytics::AnalyticsPublisher::from_env("test"),
             x402,
             hedera_ledger: crate::hedera_ledger::HederaLedgerClient::new(

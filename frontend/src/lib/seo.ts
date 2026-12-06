@@ -6,7 +6,7 @@
  * Descriptions state numbers plainly so search snippets and AI answers can quote them.
  */
 
-export const SITE_NAME = 'StockChain'
+export const SITE_NAME = 'Stocks 0nchain'
 export const SITE_TAGLINE = 'Tokenized stocks, on every chain'
 export const OG_IMAGE_PATH = '/og/cover.png'
 

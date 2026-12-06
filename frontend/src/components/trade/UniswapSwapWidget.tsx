@@ -914,7 +914,7 @@ export function UniswapSwapWidget({
               <>
                 <dt
                   className="text-muted"
-                  title="StockChain interface fee, settled in the same transaction by the Uniswap Universal Router. Amounts shown are net of it."
+                  title="Stocks 0nchain interface fee, settled in the same transaction by the Uniswap Universal Router. Amounts shown are net of it."
                 >
                   Interface fee
                 </dt>

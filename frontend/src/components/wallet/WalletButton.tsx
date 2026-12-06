@@ -52,7 +52,7 @@ export function WalletButton({ compact = false }: { compact?: boolean }) {
     <button
       type="button"
       onClick={openModal}
-      className={`h-9 shrink-0 rounded-lg border-0 bg-ink text-[13px] font-semibold text-canvas transition-colors hover:bg-white ${compact ? 'px-3' : 'px-4'}`}
+      className={`h-9 shrink-0 whitespace-nowrap rounded-lg border-0 bg-ink text-[13px] font-semibold text-canvas transition-colors hover:bg-white ${compact ? 'px-3' : 'px-4'}`}
     >
       {compact ? 'Connect' : 'Connect wallet'}
     </button>

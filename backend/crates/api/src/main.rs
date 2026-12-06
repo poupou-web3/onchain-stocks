@@ -276,7 +276,7 @@ async fn main() -> anyhow::Result<()> {
         pubsub_analytics = analytics.is_enabled(),
         origin_secret_enforced = origin_shared_secret.is_some(),
         trust_proxy,
-        "StockChain Rust API initialized"
+        "Stocks 0nchain Rust API initialized"
     );
 
     let x402 = X402Service::new(x402_config);

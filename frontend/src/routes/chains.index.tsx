@@ -20,7 +20,7 @@ function overviewFaq(index: MarketIndex) {
   return [
     {
       q: 'Which blockchain has the most tokenized stock liquidity?',
-      a: `${chain(chains[0]?.id ?? '').name} holds ${seoUsd(chains[0]?.tvl ?? 0)}, ${pct(chains[0]?.tvl ?? 0, tvl)} of the ${seoUsd(tvl)} StockChain tracks across ${chains.length} chains. Next: ${listJoin(chains.slice(1, 4).map((c) => `${chain(c.id).name} (${seoUsd(c.tvl)})`))}.`,
+      a: `${chain(chains[0]?.id ?? '').name} holds ${seoUsd(chains[0]?.tvl ?? 0)}, ${pct(chains[0]?.tvl ?? 0, tvl)} of the ${seoUsd(tvl)} Stocks 0nchain tracks across ${chains.length} chains. Next: ${listJoin(chains.slice(1, 4).map((c) => `${chain(c.id).name} (${seoUsd(c.tvl)})`))}.`,
     },
     {
       q: 'Which blockchain trades the most tokenized stocks?',

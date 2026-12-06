@@ -215,7 +215,7 @@ function ComparePage() {
     { l: 'Trade route', d: 'How a swap is filled', cells: pick.map((id) => <span className="text-[13px]">{chain(id).route}</span>) },
     { l: 'Quote asset', d: 'Stablecoin you pay with', cells: pick.map((id) => <span className="text-[13px]">{chain(id).stable}</span>) },
     {
-      l: 'Swaps on StockChain',
+      l: 'Swaps on Stocks 0nchain',
       d: 'What the Trade page does',
       cells: pick.map((id) => {
         const st = swapStatusLabel(id)

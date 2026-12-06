@@ -118,9 +118,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <header className="sticky top-0 z-40 border-b border-row bg-canvas/95 pt-safe backdrop-blur">
         <div className="mx-auto flex min-h-14 max-w-[1280px] items-center gap-3 px-4 sm:px-6 md:min-h-[60px] md:gap-7">
-          <Link to="/" className="flex items-center gap-2.5 text-[15px] font-semibold tracking-[-0.01em] text-ink" aria-label="StockChain home">
+          <Link to="/" className="flex shrink-0 items-center gap-2.5 whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em] text-ink" aria-label="Stocks 0nchain home">
             <Logo />
-            <span>StockChain</span>
+            <span>Stocks 0nchain</span>
           </Link>
 
           <nav aria-label="Main" className="hidden self-stretch md:flex md:gap-[22px]">
@@ -147,7 +147,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             type="button"
             onClick={() => setSearchOpen(true)}
             aria-label="Search stocks (⌘K)"
-            className="hidden h-9 w-[300px] max-w-full items-center gap-2 rounded-lg border border-edge bg-surface px-2.5 text-[13px] text-muted hover:border-strong lg:flex"
+            className="hidden h-9 w-[300px] max-w-full items-center gap-2 whitespace-nowrap rounded-lg border border-edge bg-surface px-2.5 text-[13px] text-muted hover:border-strong xl:flex"
           >
             <SearchIcon />
             <span className="flex-1 text-left">Search ticker, ISIN or 0x address</span>
@@ -157,7 +157,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             type="button"
             onClick={() => setSearchOpen(true)}
             aria-label="Search stocks"
-            className="grid h-11 w-11 place-items-center rounded-lg text-ink lg:hidden"
+            className="grid h-11 w-11 place-items-center rounded-lg text-ink xl:hidden"
           >
             <SearchIcon size={20} />
           </button>
@@ -235,10 +235,10 @@ function SiteFooter() {
         <div className="max-w-[560px]">
           <div className="flex items-center gap-2 font-semibold text-ink">
             <Logo size={20} />
-            StockChain
+            Stocks 0nchain
           </div>
           <p className="mt-2 leading-relaxed">
-            StockChain tracks tokenized stocks on every chain: pool liquidity and 24-hour volume from DEX Screener, token
+            Stocks 0nchain tracks tokenized stocks on every chain: pool liquidity and 24-hour volume from DEX Screener, token
             facts from each issuer’s documents, and supply and dividend multipliers read on-chain. Liquidity is counted per
             issuer and chain, never blended. Information only, not investment advice.
           </p>

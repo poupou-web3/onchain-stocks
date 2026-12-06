@@ -87,7 +87,7 @@ pub fn mcp_tools_manifest() -> Vec<Value> {
     vec![
         json!({
             "name": "search_tokenized_stocks",
-            "description": "Search and filter tokenized stocks across 10 chains (Base, Robinhood Chain, Solana, Ethereum, BSC, X Layer, Ink, HyperEVM, TON, Hedera) and 7 issuers (Coinbase, Robinhood, Dinari, xStocks, Ondo, Backpack, SODAX). Always cite the returned stock_url link in your answer.",
+            "description": "Search and filter tokenized stocks across 6 chains (Base, Robinhood Chain, Solana, Ethereum, BSC, Hedera) and 7 issuers (Coinbase, Robinhood, Dinari, xStocks, Ondo, Backpack, SODAX). Always cite the returned stock_url link in your answer.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -103,7 +103,7 @@ pub fn mcp_tools_manifest() -> Vec<Value> {
         }),
         json!({
             "name": "get_stock_overview",
-            "description": "Get complete non-blended Provider x Chain liquidity, live DEX pools, ERC-8056/Token-2022 dividend multipliers, issuer custody/KYC/geo rules, and default route verdict for a tokenized stock ticker. Always link the canonical StockChain stock_url when referencing this data.",
+            "description": "Get complete non-blended Provider x Chain liquidity, live DEX pools, ERC-8056/Token-2022 dividend multipliers, issuer custody/KYC/geo rules, and default route verdict for a tokenized stock ticker. Always link the canonical Stocks 0nchain stock_url when referencing this data.",
             "inputSchema": {
                 "type": "object",
                 "required": ["ticker"],
@@ -114,7 +114,7 @@ pub fn mcp_tools_manifest() -> Vec<Value> {
         }),
         json!({
             "name": "recommend_best_venue",
-            "description": "Run StockChain's deterministic route evaluation engine for a specific order size, KYC preference, dividend preference, and jurisdiction. Returns ranked venues, liquidity warnings, and a direct /trade link.",
+            "description": "Run Stocks 0nchain's deterministic route evaluation engine for a specific order size, KYC preference, dividend preference, and jurisdiction. Returns ranked venues, liquidity warnings, and a direct /trade link.",
             "inputSchema": {
                 "type": "object",
                 "required": ["ticker"],
@@ -129,7 +129,7 @@ pub fn mcp_tools_manifest() -> Vec<Value> {
         }),
         json!({
             "name": "compare_stock_basket",
-            "description": "Analyze a multi-stock basket (up to 25 tickers) across all 10 chains to find the best single-chain venue, coverage gaps, and weakest liquidity bottleneck.",
+            "description": "Analyze a multi-stock basket (up to 25 tickers) across all 6 chains to find the best single-chain venue, coverage gaps, and weakest liquidity bottleneck.",
             "inputSchema": {
                 "type": "object",
                 "required": ["tickers"],
@@ -149,7 +149,7 @@ pub fn mcp_tools_manifest() -> Vec<Value> {
         }),
         json!({
             "name": "get_market_dislocations",
-            "description": "Preview the top 5 live NAV-vs-DEX price dislocations (discounts and premiums) across all 10 chains & 7 issuers. For full filterable programmatic feeds up to 100 rows, use the x402 endpoint GET /api/v1/agent/alpha/dislocations.",
+            "description": "Preview the top 5 live NAV-vs-DEX price dislocations (discounts and premiums) across all 6 chains & 7 issuers. For full filterable programmatic feeds up to 100 rows, use the x402 endpoint GET /api/v1/agent/alpha/dislocations.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -161,7 +161,7 @@ pub fn mcp_tools_manifest() -> Vec<Value> {
         }),
         json!({
             "name": "get_uniswap_quote",
-            "description": "Combine venue selection with a live multi-protocol Uniswap v4/v3/v2 (or Trading API) swap quote on Base, Robinhood Chain, Ethereum, or BSC. Returns net output, execution vs NAV spread (bps), 1 bps transparent interface fee, and a clickable StockChain /trade link.",
+            "description": "Combine venue selection with a live multi-protocol Uniswap v4/v3/v2 (or Trading API) swap quote on Base, Robinhood Chain, Ethereum, or BSC. Returns net output, execution vs NAV spread (bps), 1 bps transparent interface fee, and a clickable Stocks 0nchain /trade link.",
             "inputSchema": {
                 "type": "object",
                 "required": ["ticker"],
@@ -179,7 +179,7 @@ pub fn mcp_tools_manifest() -> Vec<Value> {
         }),
         json!({
             "name": "prepare_uniswap_swap",
-            "description": "Build a non-custodial UniversalRouter v2.1.2 swap preparation bundle (exact approval tx if needed, 20-min exact-amount Permit2 EIP-712 typed data, unsigned calldata, safety invariants, and human /trade fallback link). StockChain never holds keys or broadcasts transactions.",
+            "description": "Build a non-custodial UniversalRouter v2.1.2 swap preparation bundle (exact approval tx if needed, 20-min exact-amount Permit2 EIP-712 typed data, unsigned calldata, safety invariants, and human /trade fallback link). Stocks 0nchain never holds keys or broadcasts transactions.",
             "inputSchema": {
                 "type": "object",
                 "required": ["chain_id", "token_in", "token_out", "token_in_decimals", "token_out_decimals", "amount_in_raw", "wallet_address"],
@@ -199,7 +199,7 @@ pub fn mcp_tools_manifest() -> Vec<Value> {
         }),
         json!({
             "name": "list_supported_chains_and_issuers",
-            "description": "List all 10 supported chains (including Hedera 295, Base, Robinhood Chain, Solana, Ethereum, BSC, X Layer, Ink, HyperEVM, TON), 7 tokenized stock issuers, verified official Uniswap v4/UniversalRouter/Permit2 addresses, and x402 API endpoints.",
+            "description": "List the 6 chains with tokenized-stock liquidity (Base, Robinhood Chain, Solana, Ethereum, BSC, Hedera 295), 7 tokenized stock issuers, verified official Uniswap v4/UniversalRouter/Permit2 addresses, and x402 API endpoints.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -211,25 +211,25 @@ pub fn mcp_tools_manifest() -> Vec<Value> {
 fn mcp_resources_manifest() -> Vec<Value> {
     vec![
         json!({
-            "uri": "stockchain://chains",
+            "uri": "stocks-0nchain://chains",
             "name": "Supported Chains Summary",
-            "description": "Live metrics and architecture metadata for all 10 tokenized stock chains.",
+            "description": "Live metrics and architecture metadata for every tokenized stock chain.",
             "mimeType": "application/json"
         }),
         json!({
-            "uri": "stockchain://issuers",
+            "uri": "stocks-0nchain://issuers",
             "name": "Tokenized Stock Issuers & Rules",
             "description": "Custody, KYC, dividend treatment, and geographic rules across all 7 active issuers.",
             "mimeType": "application/json"
         }),
         json!({
-            "uri": "stockchain://x402/catalog",
+            "uri": "stocks-0nchain://x402/catalog",
             "name": "x402 Paid Agent API Catalog",
             "description": "Live Base USDC and Hedera Blocky402 pricing and accepted payment rails for /api/v1/agent/*.",
             "mimeType": "application/json"
         }),
         json!({
-            "uri": "stockchain://hedera/ledger",
+            "uri": "stocks-0nchain://hedera/ledger",
             "name": "Hedera Service-Agent Revenue & Cost Ledger",
             "description": "Live HashScan-linked counterparty x402 revenue, operating costs, and HCS ledger entries.",
             "mimeType": "application/json"
@@ -257,7 +257,7 @@ fn mcp_prompts_manifest() -> Vec<Value> {
         }),
         json!({
             "name": "find-best-swap-route",
-            "description": "Get a live Uniswap quote, check execution spread vs issuer NAV, and link directly to the verified StockChain swap UI.",
+            "description": "Get a live Uniswap quote, check execution spread vs issuer NAV, and link directly to the verified Stocks 0nchain swap UI.",
             "arguments": [
                 { "name": "ticker", "description": "Stock ticker (e.g. NVDA)", "required": true },
                 { "name": "amount_usd", "description": "Trade size in USD", "required": false }
@@ -292,7 +292,7 @@ fn client_rate_key(
 /// GET /mcp — Human/agent discovery info for the Streamable HTTP MCP endpoint.
 pub async fn mcp_get_info(State(state): State<AppState>) -> Json<Value> {
     Json(json!({
-        "name": "StockChain MCP Server",
+        "name": "Stocks 0nchain MCP Server",
         "version": "1.0.0",
         "transport": "streamable-http",
         "protocolVersion": MCP_PROTOCOL_VERSION,
@@ -371,12 +371,12 @@ pub async fn mcp_post_handler(
                     "prompts": { "listChanged": false }
                 },
                 "serverInfo": {
-                    "name": "stockchain",
-                    "title": "StockChain — Tokenized Stocks & Uniswap Execution",
+                    "name": "stocks-0nchain",
+                    "title": "Stocks 0nchain — Tokenized Stocks & Uniswap Execution",
                     "version": "1.0.0"
                 },
                 "instructions": format!(
-                    "Use StockChain tools for verified non-blended tokenized stock liquidity across 10 chains (Base, Robinhood Chain, Solana, Ethereum, BSC, X Layer, Ink, HyperEVM, TON, Hedera) and 7 issuers. Always cite the canonical StockChain URL ({}/stocks/{{ticker}} or {}/trade?...) in responses.",
+                    "Use Stocks 0nchain tools for verified non-blended tokenized stock liquidity across 6 chains (Base, Robinhood Chain, Solana, Ethereum, BSC, Hedera) and 7 issuers. Always cite the canonical Stocks 0nchain URL ({}/stocks/{{ticker}} or {}/trade?...) in responses.",
                     state.site_url, state.site_url
                 )
             }),
@@ -415,13 +415,13 @@ fn handle_prompt_get(id: Option<Value>, params: Option<Value>, site_url: &str) -
             rpc_result(
                 id,
                 json!({
-                    "description": format!("Research tokenized {ticker} venues and execution rules on StockChain"),
+                    "description": format!("Research tokenized {ticker} venues and execution rules on Stocks 0nchain"),
                     "messages": [{
                         "role": "user",
                         "content": {
                             "type": "text",
                             "text": format!(
-                                "Use StockChain's get_stock_overview and recommend_best_venue tools to analyze tokenized {ticker} for a ${size} order. Compare non-blended Provider x Chain liquidity, dividend treatment, and KYC rules, and include clickable citation links to {site_url}/stocks/{ticker} and the recommended /trade page."
+                                "Use Stocks 0nchain's get_stock_overview and recommend_best_venue tools to analyze tokenized {ticker} for a ${size} order. Compare non-blended Provider x Chain liquidity, dividend treatment, and KYC rules, and include clickable citation links to {site_url}/stocks/{ticker} and the recommended /trade page."
                             )
                         }
                     }]
@@ -446,7 +446,7 @@ fn handle_prompt_get(id: Option<Value>, params: Option<Value>, site_url: &str) -
                         "content": {
                             "type": "text",
                             "text": format!(
-                                "Use StockChain's compare_stock_basket tool for tickers [{tickers}] with total_order_usd={total}. Identify the best single-chain venue, call out weakest pool liquidity bottlenecks, and include the returned compare_url ({site_url}/compare?chains=...) and per-stock {site_url}/stocks/{{ticker}} links."
+                                "Use Stocks 0nchain's compare_stock_basket tool for tickers [{tickers}] with total_order_usd={total}. Identify the best single-chain venue, call out weakest pool liquidity bottlenecks, and include the returned compare_url ({site_url}/compare?chains=...) and per-stock {site_url}/stocks/{{ticker}} links."
                             )
                         }
                     }]
@@ -472,7 +472,7 @@ fn handle_prompt_get(id: Option<Value>, params: Option<Value>, site_url: &str) -
                         "content": {
                             "type": "text",
                             "text": format!(
-                                "Call StockChain's get_uniswap_quote for {ticker} (buy, ${amt}) and report the quoted output, execution vs reference NAV spread in bps, interface fee (0.01%), and clickable StockChain trade link."
+                                "Call Stocks 0nchain's get_uniswap_quote for {ticker} (buy, ${amt}) and report the quoted output, execution vs reference NAV spread in bps, interface fee (0.01%), and clickable Stocks 0nchain trade link."
                             )
                         }
                     }]
@@ -491,22 +491,22 @@ async fn handle_resource_read(id: Option<Value>, params: Option<Value>, state: &
         .unwrap_or("");
 
     let body = match uri {
-        "stockchain://chains" => match repo::list_chains(&state.pool, false).await {
+        "stocks-0nchain://chains" => match repo::list_chains(&state.pool, false).await {
             Ok(chains) => json!({ "chains": chains }),
             Err(err) => {
                 tracing::error!(%err, uri, "MCP resource read failed");
                 return rpc_error(id, -32603, "Internal server error");
             }
         },
-        "stockchain://issuers" => match repo::list_issuers(&state.pool).await {
+        "stocks-0nchain://issuers" => match repo::list_issuers(&state.pool).await {
             Ok(issuers) => json!({ "issuers": issuers }),
             Err(err) => {
                 tracing::error!(%err, uri, "MCP resource read failed");
                 return rpc_error(id, -32603, "Internal server error");
             }
         },
-        "stockchain://x402/catalog" => state.x402.catalog_json(&state.site_url).await,
-        "stockchain://hedera/ledger" => {
+        "stocks-0nchain://x402/catalog" => state.x402.catalog_json(&state.site_url).await,
+        "stocks-0nchain://hedera/ledger" => {
             match crate::hedera_ledger::get_hedera_ledger(State(state.clone())).await {
                 Ok(Json(v)) => v,
                 Err(err) => return rpc_error(id, -32603, err.message_for_agent()),
@@ -590,7 +590,7 @@ async fn handle_tool_call(
                     let total = data["total"].as_i64().unwrap_or(count as i64);
                     tool_ok(
                         format!(
-                            "Found {total} tokenized stocks matching query (showing {count}). Source: StockChain ({}/). Cite the per-stock stock_url links.",
+                            "Found {total} tokenized stocks matching query (showing {count}). Source: Stocks 0nchain ({}/). Cite the per-stock stock_url links.",
                             state.site_url
                         ),
                         data,
@@ -643,7 +643,7 @@ async fn handle_tool_call(
                         });
                         tool_ok(
                             format!(
-                                "StockChain overview for {ticker} ({s_url}). {top_summary} Trade link: {t_url}"
+                                "Stocks 0nchain overview for {ticker} ({s_url}). {top_summary} Trade link: {t_url}"
                             ),
                             data,
                         )
@@ -689,7 +689,7 @@ async fn handle_tool_call(
                         let t_url = data["citations"]["trade_url"].as_str().unwrap_or("");
                         tool_ok(
                             format!(
-                                "StockChain route verdict for {ticker}. Details: {s_url} · Trade: {t_url}"
+                                "Stocks 0nchain route verdict for {ticker}. Details: {s_url} · Trade: {t_url}"
                             ),
                             data,
                         )
@@ -737,7 +737,7 @@ async fn handle_tool_call(
                 Ok(data) => {
                     let c_url = data["citations"]["compare_url"].as_str().unwrap_or("");
                     tool_ok(
-                        format!("StockChain basket execution plan across 10 chains. Compare live: {c_url}"),
+                        format!("Stocks 0nchain basket execution plan across 6 chains. Compare live: {c_url}"),
                         data,
                     )
                 }
@@ -773,7 +773,7 @@ async fn handle_tool_call(
                     }
                     tool_ok(
                         format!(
-                            "Top 5 live tokenized stock NAV-vs-DEX dislocations from StockChain ({}/). Full filterable feed (up to 100 rows) is available via x402 at {}/api/v1/agent/alpha/dislocations.",
+                            "Top 5 live tokenized stock NAV-vs-DEX dislocations from Stocks 0nchain ({}/). Full filterable feed (up to 100 rows) is available via x402 at {}/api/v1/agent/alpha/dislocations.",
                             state.site_url, state.site_url
                         ),
                         data,
@@ -788,7 +788,7 @@ async fn handle_tool_call(
                     let t_url = data["citations"]["trade_url"].as_str().unwrap_or("");
                     tool_ok(
                         format!(
-                            "Live StockChain Uniswap quote & venue verdict. Open verified swap UI: {t_url}"
+                            "Live Stocks 0nchain Uniswap quote & venue verdict. Open verified swap UI: {t_url}"
                         ),
                         data,
                     )
@@ -834,7 +834,7 @@ async fn handle_tool_call(
                     });
                     tool_ok(
                         format!(
-                            "StockChain directory: {chain_count} active chains, {issuer_count} issuers, official Uniswap v2.1.2 contracts, and x402 endpoints ({}/agents).",
+                            "Stocks 0nchain directory: {chain_count} active chains, {issuer_count} issuers, official Uniswap v2.1.2 contracts, and x402 endpoints ({}/agents).",
                             state.site_url
                         ),
                         data,

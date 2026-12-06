@@ -1092,7 +1092,7 @@ pub async fn execute_portfolio_plan(
         }));
     }
 
-    // Rank single-chain coverage across all 10 active chains
+    // Rank single-chain coverage across every active chain
     let mut chain_rankings = Vec::new();
     for (cid, cname) in active_chains {
         let covered = tickers
@@ -1405,7 +1405,7 @@ mod tests {
             direction: "both".to_string(),
             limit: 10,
         };
-        let ranked = filter_and_rank_dislocations(rows, &q, "https://stockchain.app");
+        let ranked = filter_and_rank_dislocations(rows, &q, "https://stocks.0nchain.dev");
         assert_eq!(ranked.len(), 2);
         assert_eq!(ranked[0].ticker, "AAPL");
         assert_eq!(ranked[0].direction, "premium");
@@ -1417,7 +1417,7 @@ mod tests {
         assert!(ranked[1].uniswap_supported);
         assert_eq!(
             ranked[1].trade_url.as_deref(),
-            Some("https://stockchain.app/trade?ticker=NVDA&deploymentId=1")
+            Some("https://stocks.0nchain.dev/trade?ticker=NVDA&deploymentId=1")
         );
     }
 
@@ -1492,14 +1492,14 @@ mod tests {
         // Citation URLs percent-encode special characters and match /compare?chains=...
         assert_eq!(
             compare_chains_url(
-                "https://stockchain.app",
+                "https://stocks.0nchain.dev",
                 &["robinhood".to_string(), "solana&evil=1".to_string()]
             ),
-            "https://stockchain.app/compare?chains=robinhood,solana%26evil%3D1"
+            "https://stocks.0nchain.dev/compare?chains=robinhood,solana%26evil%3D1"
         );
         assert_eq!(
-            compare_chains_url("https://stockchain.app", &["base".to_string()]),
-            "https://stockchain.app/compare"
+            compare_chains_url("https://stocks.0nchain.dev", &["base".to_string()]),
+            "https://stocks.0nchain.dev/compare"
         );
     }
 }

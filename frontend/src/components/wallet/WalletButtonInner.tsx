@@ -101,7 +101,7 @@ function WalletButtonContent({ compact = false }: { compact?: boolean }) {
         <button
           type="button"
           onClick={openModal}
-          className={`h-9 shrink-0 rounded-lg border-0 bg-ink text-[13px] font-semibold text-canvas transition-colors hover:bg-white ${compact ? 'px-3' : 'px-4'}`}
+          className={`h-9 shrink-0 whitespace-nowrap rounded-lg border-0 bg-ink text-[13px] font-semibold text-canvas transition-colors hover:bg-white ${compact ? 'px-3' : 'px-4'}`}
         >
           {compact ? 'Connect' : 'Connect wallet'}
         </button>
@@ -119,7 +119,7 @@ function WalletButtonContent({ compact = false }: { compact?: boolean }) {
         type="button"
         onClick={() => setMenuOpen((v) => !v)}
         aria-expanded={menuOpen}
-        className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-[13px] font-medium ${
+        className={`inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border px-3 text-[13px] font-medium ${
           supported ? 'border-strong bg-surface text-ink hover:border-focus' : 'border-warn-line bg-warn-bg text-warn'
         }`}
       >

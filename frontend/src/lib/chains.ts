@@ -7,7 +7,7 @@
 
 export type ChainVm = 'EVM' | 'SVM' | 'TVM'
 
-/** How StockChain fills a swap on this chain. */
+/** How Stocks 0nchain fills a swap on this chain. */
 export type SwapSupport =
   /** Signed in-app through the official Uniswap contracts. */
   | 'uniswap'

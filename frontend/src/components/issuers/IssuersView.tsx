@@ -428,7 +428,7 @@ export function FaqSection({ title, items }: { title: string; items: Array<{ q: 
       </dl>
       <p className="m-0 mt-4 text-xs text-muted">
         <Link to="/methodology" className="text-dim hover:text-ink">
-          How StockChain collects and checks these numbers
+          How Stocks 0nchain collects and checks these numbers
         </Link>
       </p>
     </section>

@@ -18,7 +18,7 @@ async function main() {
 
   try {
     const tx = await new TopicCreateTransaction()
-      .setTopicMemo('StockChain x402 Service Agent Revenue & Cost Ledger')
+      .setTopicMemo('Stocks 0nchain x402 Service Agent Revenue & Cost Ledger')
       .setSubmitKey(privateKey.publicKey)
       .execute(client)
 

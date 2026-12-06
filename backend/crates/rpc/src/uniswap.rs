@@ -38,7 +38,7 @@ pub const ACTION_TAKE: u8 = 0x0e;
 pub const ACTION_TAKE_ALL: u8 = 0x0f;
 pub const ACTION_TAKE_PORTION: u8 = 0x10;
 
-/// Default StockChain interface fee in basis points (1 bps = 0.01%).
+/// Default Stocks 0nchain interface fee in basis points (1 bps = 0.01%).
 pub const DEFAULT_SWAP_FEE_BPS: u32 = 1;
 pub const MAX_SWAP_FEE_BPS: u32 = 500;
 

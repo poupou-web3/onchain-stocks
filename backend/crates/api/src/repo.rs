@@ -1016,7 +1016,7 @@ pub async fn fetch_observed_uniswap_pools(
         .collect())
 }
 
-/// Looks up StockChain's latest reference/NAV token price (USD) for an EVM deployment address.
+/// Looks up Stocks 0nchain's latest reference/NAV token price (USD) for an EVM deployment address.
 pub async fn fetch_deployment_reference_price(
     pool: &PgPool,
     chain_slug: &str,

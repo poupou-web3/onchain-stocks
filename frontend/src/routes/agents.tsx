@@ -37,7 +37,7 @@ export const Route = createFileRoute('/agents')({
     buildSeoHead({
       title: 'AI Agents, MCP Connectors & x402 Paid API',
       description:
-        'Connect StockChain to Claude, OpenAI Codex, Cursor, VS Code, and ChatGPT via Streamable HTTP MCP (/mcp), or access paid x402 tokenized-stock intelligence & non-custodial swap preparation on Base USDC and Hedera Blocky402.',
+        'Connect Stocks 0nchain to Claude, OpenAI Codex, Cursor, VS Code, and ChatGPT via Streamable HTTP MCP (/mcp), or access paid x402 tokenized-stock intelligence & non-custodial swap preparation on Base USDC and Hedera Blocky402.',
       path: '/agents',
     }),
   component: AgentsHubPage,
@@ -53,25 +53,25 @@ function buildConnectorSnippets(origin: string): Record<
     'claude-code': {
       label: 'Claude Code',
       subtitle: 'Single-command Streamable HTTP MCP install',
-      code: `claude mcp add --transport http stockchain ${mcpUrl}`,
-      note: 'Works with user, local, or project (.mcp.json) scopes. Every tool response includes clickable StockChain citation & /trade links.',
+      code: `claude mcp add --transport http stocks-0nchain ${mcpUrl}`,
+      note: 'Works with user, local, or project (.mcp.json) scopes. Every tool response includes clickable Stocks 0nchain citation & /trade links.',
     },
     codex: {
       label: 'OpenAI Codex',
       subtitle: 'Codex CLI & ~/.codex/config.toml',
-      code: `# CLI\ncodex mcp add stockchain --url ${mcpUrl}\n\n# Or add directly to ~/.codex/config.toml\n[mcp_servers.stockchain]\nurl = "${mcpUrl}"`,
+      code: `# CLI\ncodex mcp add stocks-0nchain --url ${mcpUrl}\n\n# Or add directly to ~/.codex/config.toml\n[mcp_servers.stocks-0nchain]\nurl = "${mcpUrl}"`,
       note: 'Verify installation with `codex mcp list`. No API key required for public MCP research and quote tools.',
     },
     'claude-web': {
       label: 'Claude.ai / Desktop',
       subtitle: 'Remote Custom Connector (or stdio bridge for older desktop versions)',
-      code: `# Claude.ai -> Settings -> Connectors -> Add custom connector\nRemote MCP server URL: ${mcpUrl}\n\n# Fallback for stdio-only Claude Desktop configs:\n{\n  "mcpServers": {\n    "stockchain": {\n      "command": "npx",\n      "args": ["-y", "mcp-remote", "${mcpUrl}"]\n    }\n  }\n}`,
+      code: `# Claude.ai -> Settings -> Connectors -> Add custom connector\nRemote MCP server URL: ${mcpUrl}\n\n# Fallback for stdio-only Claude Desktop configs:\n{\n  "mcpServers": {\n    "stocks-0nchain": {\n      "command": "npx",\n      "args": ["-y", "mcp-remote", "${mcpUrl}"]\n    }\n  }\n}`,
       note: 'Public Streamable HTTP requires no OAuth sign-in for read-only tokenized stock research, route verdicts, and Uniswap quotes.',
     },
     'cursor-vscode': {
       label: 'Cursor / VS Code',
       subtitle: '.vscode/mcp.json or ~/.cursor/mcp.json',
-      code: `{\n  "servers": {\n    "stockchain": {\n      "type": "http",\n      "url": "${mcpUrl}"\n    }\n  }\n}`,
+      code: `{\n  "servers": {\n    "stocks-0nchain": {\n      "type": "http",\n      "url": "${mcpUrl}"\n    }\n  }\n}`,
       note: 'Supports VS Code Copilot Agent Mode, Cursor Agent, and Windsurf native HTTP MCP transport.',
     },
     chatgpt: {
@@ -84,9 +84,9 @@ function buildConnectorSnippets(origin: string): Record<
 }
 
 const SAMPLE_PROMPTS = [
-  'Compare tokenized NVDA liquidity across Base, Robinhood Chain, Solana, and Hedera for a $10,000 non-US no-KYC order, and link me to the best StockChain trade page.',
+  'Compare tokenized NVDA liquidity across Base, Robinhood Chain, Solana, and Hedera for a $10,000 non-US no-KYC order, and link me to the best Stocks 0nchain trade page.',
   'Analyze a $25,000 tokenized stock basket of NVDA, AAPL, TSLA, and SPY across all chains and tell me where the weakest liquidity bottleneck is.',
-  'Get a live Uniswap quote for buying $500 of tokenized NVDA on Base, show the spread vs issuer NAV, and give me the StockChain swap link.',
+  'Get a live Uniswap quote for buying $500 of tokenized NVDA on Base, show the spread vs issuer NAV, and give me the Stocks 0nchain swap link.',
   'Show the biggest current tokenized stock price discounts or premiums vs NAV across all chains.',
 ]
 
@@ -176,7 +176,7 @@ function AgentsHubPage() {
           </h1>
           <p className="mt-1 max-w-3xl text-xs leading-relaxed text-dim">
             Give Claude, OpenAI Codex, Cursor, and autonomous agents verified non-blended tokenized
-            stock intelligence across 10 chains &amp; 7 issuers, non-custodial Uniswap Universal
+            stock intelligence across 6 chains &amp; 7 issuers, non-custodial Uniswap Universal
             Router v2.1.2 swap preparation, and pay-per-request x402 access on Base USDC &amp;
             Hedera Blocky402.
           </p>
@@ -387,7 +387,7 @@ function AgentsHubPage() {
                 </div>
                 <p className="mt-1 text-xs text-dim">
                   Pay per call with HTTP <code className="font-mono">402 Payment Required</code>{' '}
-                  over Base USDC (EIP-3009) or Hedera via Blocky402. Non-custodial: StockChain
+                  over Base USDC (EIP-3009) or Hedera via Blocky402. Non-custodial: Stocks 0nchain
                   never holds user/agent private keys and never charges on 4xx/5xx errors.
                 </p>
               </div>
@@ -571,7 +571,7 @@ function AgentsHubPage() {
                   </h2>
                 </div>
                 <p className="mt-1 text-xs text-dim">
-                  Verifiable books for StockChain&apos;s x402 Service Agent on Hedera (
+                  Verifiable books for Stocks 0nchain&apos;s x402 Service Agent on Hedera (
                   <span className="font-mono text-slate-200">
                     {hederaLedger?.network ?? 'testnet'}
                   </span>

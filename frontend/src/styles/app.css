@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /*
- * StockChain design tokens (redesign, Dec 2026).
+ * Stocks 0nchain design tokens (redesign, Dec 2026).
  * Neutral greys carry the UI; colour is reserved for chains, buy/sell and warnings.
  * Chain colours live in src/lib/chains.ts and are applied inline.
  */

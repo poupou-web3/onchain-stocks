@@ -1,18 +1,14 @@
 {
-  "name": "StockChain — Tokenized Stocks Explorer",
+  "name": "StockChain: tokenized stocks on every chain",
   "short_name": "StockChain",
-  "description": "Compare tokenized stocks liquidity, trading pairs, volume, dividends, and minting/redemption mechanics across Base and Robinhood Chain.",
+  "description": "See where the liquidity is for tokenized stocks from every issuer on every chain, then trade at the deepest venue.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0b1117",
-  "theme_color": "#0b1117",
+  "background_color": "#0A0C10",
+  "theme_color": "#0A0C10",
   "orientation": "portrait-primary",
   "icons": [
-    {
-      "src": "/icons/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    }
+    { "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icons/icon-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
   ]
 }

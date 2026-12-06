@@ -1,5 +1,5 @@
-const CACHE_NAME = 'stockchain-shell-v1'
-const SHELL_ASSETS = ['/manifest.webmanifest', '/icons/icon.svg']
+const CACHE_NAME = 'stockchain-shell-v2'
+const SHELL_ASSETS = ['/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-maskable.svg']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

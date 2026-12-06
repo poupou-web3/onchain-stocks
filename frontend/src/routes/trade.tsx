@@ -1,394 +1,307 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import {
-  ArrowUpRight,
-  ChevronDown,
-  ChevronUp,
-  ExternalLink,
-  Search,
-  ShieldCheck,
-} from 'lucide-react'
-import { fetchStockDetail, fetchStocks } from '~/lib/api'
-import { formatPrice, formatUsd, shortenAddress } from '~/lib/format'
+import { chain } from '~/lib/chains'
+import { formatPrice, formatUsd } from '~/lib/format'
 import { buildSeoHead } from '~/lib/seo'
-import {
-  CHAIN_SLUG_TO_EVM_ID,
-  EVM_ID_TO_CHAIN_SLUG,
-  SUPPORTED_EVM_CHAINS,
-  UNISWAP_CONTRACTS_BY_CHAIN,
-  explorerAddressUrl,
-} from '~/lib/web3'
-import { chainMeta, StockAvatar } from '~/components/chips/Badges'
-import {
-  UniswapSwapWidget,
-  type SwapSelectionOverride,
-} from '~/components/trade/UniswapSwapWidget'
+import { activeChains, marketQuery, type MarketStock } from '~/lib/market'
+import { stockDetailQuery } from '~/lib/stockQuery'
+import { rankVenues } from '~/lib/estimate'
+import { buildTradeVenues, priceSummary, venueQuoteInput } from '~/lib/venues'
+import { StockAvatar } from '~/components/chips/Badges'
+import { ArrowUpRightIcon, ChainDot, SearchIcon } from '~/components/ui/primitives'
+import { VenueCardList } from '~/components/trade/VenueList'
+import { TradePanel } from '~/components/trade/TradePanel'
+import { UniswapContracts } from '~/components/trade/UniswapContracts'
 
 interface TradeSearch {
   ticker?: string
+  chain?: string
   deploymentId?: number
   poolId?: string
   quote?: string
 }
 
+const LIST_STEP = 40
+
+function str(v: unknown, max = 128): string | undefined {
+  return typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined
+}
+
 export const Route = createFileRoute('/trade')({
-  validateSearch: (search: Record<string, unknown>): TradeSearch => {
-    const depRaw = Number(search.deploymentId)
+  validateSearch: (s: Record<string, unknown>): TradeSearch => {
+    const dep = Number(s.deploymentId)
+    const ticker = str(s.ticker, 24)
+    const chainId = str(s.chain, 24)?.toLowerCase()
     return {
-      ticker:
-        typeof search.ticker === 'string' && search.ticker.trim()
-          ? search.ticker.trim().toUpperCase()
-          : undefined,
-      deploymentId: Number.isInteger(depRaw) && depRaw > 0 ? depRaw : undefined,
-      poolId:
-        typeof search.poolId === 'string' && search.poolId.trim()
-          ? search.poolId.trim()
-          : undefined,
-      quote:
-        typeof search.quote === 'string' && search.quote.trim()
-          ? search.quote.trim()
-          : undefined,
+      ticker: ticker && /^[A-Za-z0-9.\-]+$/.test(ticker) ? ticker.toUpperCase() : undefined,
+      chain: chainId && /^[a-z0-9-]+$/.test(chainId) ? chainId : undefined,
+      deploymentId: Number.isInteger(dep) && dep > 0 ? dep : undefined,
+      poolId: str(s.poolId),
+      quote: str(s.quote, 64),
     }
   },
   loaderDeps: ({ search }) => ({ ticker: search.ticker }),
-  loader: async ({ deps }) => {
-    const stocks = await fetchStocks({
-      sort: 'tvl',
-      order: 'desc',
-      only_with_liquidity: true,
-      limit: 80,
-    })
-    const evmStocks = stocks.items.filter((item) =>
-      item.venues.some((v) => v.chain_id in CHAIN_SLUG_TO_EVM_ID),
-    )
-    const initialTicker = deps.ticker || evmStocks[0]?.ticker || stocks.items[0]?.ticker || 'NVDA'
-    let initialDetail = null
-    try {
-      initialDetail = await fetchStockDetail(initialTicker)
-    } catch {
-      initialDetail = null
+  loader: async ({ context, deps }) => {
+    const index = await context.queryClient.ensureQueryData(marketQuery)
+    const ticker = deps.ticker ?? index.stocks[0]?.ticker
+    if (ticker) {
+      await context.queryClient.ensureQueryData(stockDetailQuery(ticker)).catch(() => undefined)
     }
-    return { stocks, initialTicker, initialDetail }
+    return { ticker: ticker ?? null }
   },
   head: () =>
     buildSeoHead({
-      title: 'Trade Tokenized Stocks on Uniswap — Base, Robinhood Chain, Ethereum & BSC',
+      title: 'Trade tokenized stocks on Base, Robinhood Chain, Solana, Ethereum and BSC',
       description:
-        'Connect your EVM wallet and swap tokenized stocks across Base, Robinhood Chain, Ethereum, and BNB Smart Chain via Uniswap v4, v3, v2, Universal Router v2.1.2, Permit2, and Uniswap Trading API.',
+        'Pick a stock, see every venue ranked by what you would receive after fees and price impact, then swap. EVM trades sign in your wallet through the official Uniswap contracts; Solana trades open in Jupiter.',
       path: '/trade',
+      breadcrumbs: [{ name: 'Trade', path: '/trade' }],
     }),
   component: TradePage,
 })
 
+function chainsOf(s: MarketStock): string[] {
+  const seen = new Set<string>()
+  for (const v of s.venues) if (v.tvl > 0) seen.add(v.chain)
+  return [...seen]
+}
+
+function matches(s: MarketStock, q: string): boolean {
+  if (!q) return true
+  const needle = q.toLowerCase()
+  return (
+    s.ticker.toLowerCase().includes(needle) ||
+    s.name.toLowerCase().includes(needle) ||
+    s.venues.some((v) => v.address.toLowerCase() === needle || v.symbol.toLowerCase().includes(needle))
+  )
+}
+
 function TradePage() {
-  const { stocks: initialStocks, initialTicker, initialDetail } = Route.useLoaderData()
-  const searchParams = Route.useSearch()
-  const [selectedTicker, setSelectedTicker] = useState(initialTicker)
-  const [search, setSearch] = useState('')
-  const [chainFilter, setChainFilter] = useState<string>('')
-  const [contractsOpen, setContractsOpen] = useState(false)
-  const [selectionOverride, setSelectionOverride] = useState<SwapSelectionOverride | null>(() =>
-    searchParams.deploymentId || searchParams.poolId || searchParams.quote
-      ? {
-          deploymentId: searchParams.deploymentId ?? null,
-          poolId: searchParams.poolId ?? null,
-          quoteAddress: searchParams.quote ?? null,
-          side: 'buy',
-        }
-      : null,
+  const search = Route.useSearch()
+  const { ticker } = Route.useLoaderData()
+  const { data: index } = useQuery(marketQuery)
+  const detailQuery = useQuery({ ...stockDetailQuery(ticker ?? ''), enabled: Boolean(ticker) })
+  const detail = detailQuery.data
+
+  const chainFilter = search.chain ?? 'all'
+  const [q, setQ] = useState('')
+  const [limit, setLimit] = useState(LIST_STEP)
+  const [side, setSide] = useState<'buy' | 'sell'>('buy')
+  const [usd, setUsd] = useState(10_000)
+  const [chosenId, setChosenId] = useState<number | null>(search.deploymentId ?? null)
+  const [pinned, setPinned] = useState<{ poolId?: string | null; quoteAddress?: string | null } | null>(
+    search.poolId || search.quote ? { poolId: search.poolId ?? null, quoteAddress: search.quote ?? null } : null,
   )
 
+  // A new stock (or a new link) resets the venue choice.
   useEffect(() => {
-    setSelectedTicker(initialTicker)
-    setSelectionOverride(
-      searchParams.deploymentId || searchParams.poolId || searchParams.quote
-        ? {
-            deploymentId: searchParams.deploymentId ?? null,
-            poolId: searchParams.poolId ?? null,
-            quoteAddress: searchParams.quote ?? null,
-            side: 'buy',
-          }
-        : null,
-    )
-  }, [initialTicker, searchParams.deploymentId, searchParams.poolId, searchParams.quote])
+    setChosenId(search.deploymentId ?? null)
+    setPinned(search.poolId || search.quote ? { poolId: search.poolId ?? null, quoteAddress: search.quote ?? null } : null)
+  }, [ticker, search.deploymentId, search.poolId, search.quote])
 
-  const { data: catalogData } = useQuery({
-    queryKey: ['trade-catalog', search, chainFilter],
-    queryFn: () =>
-      fetchStocks({
-        q: search || undefined,
-        chain: chainFilter || undefined,
-        only_with_liquidity: !search,
-        sort: 'tvl',
-        order: 'desc',
-        limit: 80,
-      }),
-    initialData: !search && !chainFilter ? initialStocks : undefined,
-    placeholderData: (prev) => prev ?? initialStocks,
-  })
+  const chains = useMemo(() => (index ? activeChains(index) : []), [index])
+  const stocks = index?.stocks ?? []
+  const chipCounts = useMemo(() => {
+    const counts: Record<string, number> = {}
+    for (const s of stocks) for (const c of chainsOf(s)) counts[c] = (counts[c] ?? 0) + 1
+    return counts
+  }, [stocks])
 
-  const evmCatalog = useMemo(() => {
-    const items = catalogData?.items ?? initialStocks.items
-    return items.filter((item) =>
-      item.venues.some((v) => v.chain_id in CHAIN_SLUG_TO_EVM_ID),
-    )
-  }, [catalogData, initialStocks.items])
+  const list = useMemo(
+    () => stocks.filter((s) => (chainFilter === 'all' || chainsOf(s).includes(chainFilter)) && matches(s, q.trim())),
+    [stocks, chainFilter, q],
+  )
 
-  const { data: detail, isFetching: detailLoading } = useQuery({
-    queryKey: ['trade-stock-detail', selectedTicker],
-    queryFn: () => fetchStockDetail(selectedTicker),
-    initialData:
-      initialDetail && initialDetail.underlying.ticker === selectedTicker
-        ? initialDetail
-        : undefined,
-    enabled: Boolean(selectedTicker),
-  })
+  const venues = useMemo(() => (detail ? buildTradeVenues(detail) : []), [detail])
+  const summary = useMemo(() => priceSummary(venues), [venues])
+  const scoped = useMemo(
+    () => venues.filter((v) => v.pools > 0 && (chainFilter === 'all' || v.chain === chainFilter)),
+    [venues, chainFilter],
+  )
+  const ranked = useMemo(
+    () => rankVenues(scoped, venueQuoteInput, side, usd, summary.ref ?? 0),
+    [scoped, side, usd, summary.ref],
+  )
+  const selected =
+    venues.find((v) => v.id === chosenId) ?? (ranked[0] && ranked[0].est.out > 0 ? ranked[0].item : scoped[0]) ?? null
+  const maxTvl = Math.max(1, ...scoped.map((v) => v.tvl))
+  const noPool = venues.filter((v) => v.pools === 0 && (chainFilter === 'all' || v.chain === chainFilter)).length
 
-  const refPrice = useMemo(() => {
-    if (!detail) return null
-    const depRef = detail.deployments.find(
-      (d) => Number.isFinite(d.reference_token_price_usd) && (d.reference_token_price_usd ?? 0) > 0,
-    )
-    return depRef?.reference_token_price_usd ?? detail.pools[0]?.price_usd ?? null
-  }, [detail])
+  const chipCls = (on: boolean) =>
+    `flex h-[34px] shrink-0 items-center gap-[7px] rounded-full border px-3 text-[13px] font-medium no-underline transition-colors ${
+      on ? '' : 'border-edge bg-transparent text-ink hover:border-focus'
+    }`
 
   return (
-    <div className="space-y-4">
-      {/* Compact Page Header */}
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-          <h1 className="text-lg font-semibold tracking-tight text-white sm:text-xl">Trade</h1>
-          <span className="text-xs text-slate-500">
-            Non-custodial Uniswap v4/v3/v2 swaps on Base, Robinhood, Ethereum &amp; BSC
-          </span>
-        </div>
+    <div className="pb-10">
+      <h1 className="m-0 text-[26px] font-semibold tracking-[-0.02em] sm:text-[28px]">Trade</h1>
+      <p className="m-0 mb-5 mt-1.5 max-w-[760px] text-dim">
+        Swap tokenized stocks on every chain. Non-custodial: your wallet signs every trade. Venues are ranked by what you receive after fees and
+        price impact.
+      </p>
 
-        {detail && (
-          <Link
-            to="/stocks/$ticker"
-            params={{ ticker: detail.underlying.ticker }}
-            className="inline-flex items-center gap-1 text-xs font-medium text-sky-300 transition hover:text-sky-200 hover:underline"
-          >
-            {detail.underlying.ticker} Research
-            <ArrowUpRight className="h-3.5 w-3.5" />
-          </Link>
-        )}
-      </div>
-
-      {/* Main Two-Column Trade Layout */}
-      <div className="grid items-start gap-5 lg:grid-cols-12">
-        {/* Left Column: Searchable EVM Stock Selector */}
-        <section className="flex flex-col rounded-2xl border border-slate-800/80 bg-[#101822] p-3.5 lg:col-span-5">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={`Search ${evmCatalog.length} EVM stocks (AAPL, NVDA, 0x…)`}
-              className="w-full rounded-xl border border-slate-800 bg-[#0b1117] py-1.5 pl-8 pr-3 text-xs text-white placeholder-slate-500 outline-none focus:border-slate-600"
-            />
-          </div>
-
-          {/* Compact Chain Filter Pills */}
-          <div className="mt-2 flex flex-wrap gap-1">
-            <button
-              type="button"
-              onClick={() => setChainFilter('')}
-              className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
-                chainFilter === ''
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
-                  : 'border-slate-800 bg-[#0b1117] text-slate-400 hover:text-white'
-              }`}
+      <nav aria-label="Filter by chain" className="no-scrollbar -mx-4 mb-[18px] flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0">
+        <Link
+          to="/trade"
+          search={(prev) => ({ ...prev, chain: undefined, deploymentId: undefined, poolId: undefined, quote: undefined })}
+          aria-current={chainFilter === 'all' ? 'true' : undefined}
+          className={chipCls(chainFilter === 'all')}
+          style={chainFilter === 'all' ? { background: '#1E242E', borderColor: '#4A5466', color: '#E8ECF1' } : undefined}
+          resetScroll={false}
+        >
+          All chains <span className="num opacity-70">{stocks.length}</span>
+        </Link>
+        {chains.map((c) => {
+          const m = chain(c.id)
+          const on = chainFilter === c.id
+          return (
+            <Link
+              key={c.id}
+              to="/trade"
+              search={(prev) => ({ ...prev, chain: c.id, deploymentId: undefined, poolId: undefined, quote: undefined })}
+              aria-current={on ? 'true' : undefined}
+              className={chipCls(on)}
+              style={on ? { background: m.tint, borderColor: m.tintLine, color: m.light } : undefined}
+              resetScroll={false}
             >
-              All EVM
-            </button>
-            {SUPPORTED_EVM_CHAINS.map((c) => {
-              const slug = EVM_ID_TO_CHAIN_SLUG[c.id]
-              const m = chainMeta(slug)
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setChainFilter(slug)}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
-                    chainFilter === slug
-                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
-                      : 'border-slate-800 bg-[#0b1117] text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
-                  {m.short}
-                </button>
-              )
-            })}
-          </div>
+              <ChainDot id={c.id} />
+              {m.short}
+              <span className="num opacity-70">{chipCounts[c.id] ?? 0}</span>
+            </Link>
+          )
+        })}
+      </nav>
 
-          {/* Scrollable Stock List */}
-          <div className="mt-2.5 max-h-[500px] flex-1 space-y-1 overflow-y-auto pr-1">
-            {evmCatalog.map((item) => {
-              const isSelected = item.ticker === selectedTicker
-              const evmVenues = item.venues.filter((v) => v.chain_id in CHAIN_SLUG_TO_EVM_ID)
-              const topVenue = evmVenues[0]
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_370px]">
+        {/* Stock list */}
+        <section aria-label="Stocks" className="overflow-hidden rounded-xl border border-line bg-surface lg:row-span-2 xl:row-span-1">
+          <label className="m-3 flex h-9 items-center gap-2 rounded-lg border border-edge bg-canvas px-2.5 text-muted focus-within:border-focus">
+            <SearchIcon size={14} />
+            <span className="sr-only">Search stocks</span>
+            <input
+              type="search"
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value)
+                setLimit(LIST_STEP)
+              }}
+              placeholder="Search ticker or 0x / mint address"
+              className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-ink outline-none placeholder:text-faint"
+            />
+          </label>
+          <ul className="m-0 max-h-[360px] list-none overflow-y-auto p-0 lg:max-h-[calc(100vh-260px)]">
+            {list.slice(0, limit).map((s) => {
+              const on = s.ticker === ticker
+              const cs = chainsOf(s)
               return (
-                <button
-                  key={item.ticker}
-                  type="button"
-                  onClick={() => {
-                    setSelectedTicker(item.ticker)
-                    setSelectionOverride(null)
-                  }}
-                  className={`flex w-full items-center justify-between gap-2.5 rounded-xl border px-2.5 py-2 text-left transition ${
-                    isSelected
-                      ? 'border-emerald-500/45 bg-emerald-500/12'
-                      : 'border-transparent bg-[#0b1117]/70 hover:border-slate-800 hover:bg-[#0b1117]'
-                  }`}
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <StockAvatar ticker={item.ticker} logoUrl={item.logo_url} size="sm" />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-xs font-bold text-white">
-                          {item.ticker}
-                        </span>
-                        <span className="truncate text-[11px] text-slate-400">{item.name}</span>
-                      </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
-                        {Array.from(new Set(evmVenues.map((v) => v.chain_id))).map((cid) => (
-                          <span key={cid} className={chainMeta(cid).text}>
-                            {chainMeta(cid).short}
+                <li key={s.ticker}>
+                  <Link
+                    to="/trade"
+                    search={(prev) => ({ ...prev, ticker: s.ticker, deploymentId: undefined, poolId: undefined, quote: undefined })}
+                    resetScroll={false}
+                    aria-current={on ? 'true' : undefined}
+                    className={`flex items-center gap-2.5 border-t border-row px-3.5 py-2.5 text-ink no-underline ${on ? 'bg-selected' : 'hover:bg-hover'}`}
+                  >
+                    <StockAvatar ticker={s.ticker} logoUrl={s.logo} size="sm" />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex justify-between gap-2">
+                        <span className="font-semibold">{s.ticker}</span>
+                        <span className="num font-medium">{formatPrice(s.price)}</span>
+                      </span>
+                      <span className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-xs">
+                        {cs.slice(0, 3).map((c) => (
+                          <span key={c} style={{ color: chain(c).light }}>
+                            {chain(c).short}
                           </span>
                         ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="shrink-0 text-right font-mono text-xs tabular-nums">
-                    <div className="font-semibold text-white">
-                      {formatPrice(item.reference_price_usd)}
-                    </div>
-                    <div className="text-[10px] text-slate-500">
-                      {topVenue && topVenue.all_tvl_usd > 0
-                        ? formatUsd(topVenue.all_tvl_usd)
-                        : `${evmVenues.length}v`}
-                    </div>
-                  </div>
-                </button>
+                        {cs.length > 3 && <span className="text-muted">+{cs.length - 3}</span>}
+                      </span>
+                    </span>
+                  </Link>
+                </li>
               )
             })}
-
-            {evmCatalog.length === 0 && (
-              <div className="rounded-xl border border-dashed border-slate-800 p-6 text-center text-xs text-slate-400">
-                No EVM tokenized stocks match your filter.
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* Right Column: Live Swap Panel + Collapsible Verified Contracts */}
-        <div className="space-y-3 lg:col-span-7">
-          {detail ? (
-            <UniswapSwapWidget
-              ticker={detail.underlying.ticker}
-              stockName={detail.underlying.name}
-              deployments={detail.deployments}
-              pools={detail.pools}
-              referencePriceUsd={refPrice}
-              selectionOverride={selectionOverride}
-              onClearForcedPool={() => setSelectionOverride(null)}
-            />
-          ) : (
-            <div className="rounded-2xl border border-slate-800/80 bg-[#101822] p-8 text-center text-xs text-slate-400">
-              {detailLoading
-                ? `Loading ${selectedTicker}…`
-                : 'Select a tokenized stock on the left to quote and swap.'}
-            </div>
-          )}
-
-          {/* Collapsible Verified Uniswap Protocol Contracts */}
-          <section className="rounded-2xl border border-slate-800/80 bg-[#101822]">
+            {list.length === 0 && <li className="border-t border-row px-3.5 py-6 text-center text-[13px] text-dim">No stock matches.</li>}
+          </ul>
+          {list.length > limit && (
             <button
               type="button"
-              onClick={() => setContractsOpen((v) => !v)}
-              className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-xs"
+              onClick={() => setLimit((n) => n + LIST_STEP)}
+              className="w-full border-0 border-t border-row bg-transparent py-2.5 text-[13px] font-medium text-ink hover:bg-hover"
             >
-              <span className="inline-flex items-center gap-1.5 font-medium text-slate-300">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                Verified Official Uniswap Contracts (Universal Router v2.1.2 · Permit2 · v4)
-              </span>
-              {contractsOpen ? (
-                <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
-              )}
+              Show {Math.min(LIST_STEP, list.length - limit)} more of {list.length - limit}
             </button>
+          )}
+        </section>
 
-            {contractsOpen && (
-              <div className="border-t border-slate-800/70 px-4 pb-3.5 pt-2.5 overflow-x-auto">
-                <table className="w-full text-left text-[11px]">
-                  <thead>
-                    <tr className="text-[10px] uppercase tracking-wider text-slate-500">
-                      <th className="py-1.5 pr-3">Chain</th>
-                      <th className="px-2 py-1.5">UniversalRouter</th>
-                      <th className="px-2 py-1.5">V4 PoolManager</th>
-                      <th className="pl-2 py-1.5">V4 Quoter</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/50 font-mono">
-                    {SUPPORTED_EVM_CHAINS.map((c) => {
-                      const slug = EVM_ID_TO_CHAIN_SLUG[c.id]
-                      const m = chainMeta(slug)
-                      const contracts = UNISWAP_CONTRACTS_BY_CHAIN[c.id]
-                      return (
-                        <tr key={c.id}>
-                          <td className="py-2 pr-3 font-sans">
-                            <span className="inline-flex items-center gap-1.5 font-medium text-white">
-                              <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
-                              {m.short}
-                              <span className="font-mono text-[10px] text-slate-500">{c.id}</span>
-                            </span>
-                          </td>
-                          <td className="px-2 py-2">
-                            <a
-                              href={explorerAddressUrl(c.id, contracts.universalRouter)}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-sky-300 hover:underline"
-                            >
-                              {shortenAddress(contracts.universalRouter)}
-                              <ExternalLink className="h-2.5 w-2.5" />
-                            </a>
-                          </td>
-                          <td className="px-2 py-2">
-                            <a
-                              href={explorerAddressUrl(c.id, contracts.v4PoolManager)}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-sky-300 hover:underline"
-                            >
-                              {shortenAddress(contracts.v4PoolManager)}
-                              <ExternalLink className="h-2.5 w-2.5" />
-                            </a>
-                          </td>
-                          <td className="pl-2 py-2">
-                            <a
-                              href={explorerAddressUrl(c.id, contracts.v4Quoter)}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-sky-300 hover:underline"
-                            >
-                              {shortenAddress(contracts.v4Quoter)}
-                              <ExternalLink className="h-2.5 w-2.5" />
-                            </a>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
+        {/* Venues */}
+        <section aria-labelledby="venues-h" className="min-w-0 overflow-hidden rounded-xl border border-line bg-surface">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 px-[18px] pb-2.5 pt-4">
+            <h2 id="venues-h" className="m-0 text-base font-semibold">
+              {ticker ? `${ticker} venues` : 'Venues'}
+            </h2>
+            {ticker && (
+              <span className="flex items-baseline gap-3 text-xs text-muted">
+                <span className="num">
+                  {ranked.length} venue{ranked.length === 1 ? '' : 's'} · ranked for ${usd.toLocaleString('en-US')}
+                </span>
+                <Link to="/stocks/$ticker" params={{ ticker }} className="inline-flex items-center gap-1 text-dim no-underline hover:text-ink">
+                  Research
+                  <ArrowUpRightIcon size={11} />
+                </Link>
+              </span>
             )}
-          </section>
+          </div>
+          {detailQuery.isLoading ? (
+            <p className="m-0 border-t border-row px-[18px] py-8 text-center text-[13px] text-dim">Loading {ticker}…</p>
+          ) : !detail ? (
+            <p className="m-0 border-t border-row px-[18px] py-8 text-center text-[13px] text-dim">
+              {ticker ? `No data for ${ticker}.` : 'Pick a stock to see its venues.'}
+            </p>
+          ) : ranked.length === 0 ? (
+            <p className="m-0 border-t border-row px-[18px] py-8 text-center text-[13px] text-dim">
+              {chainFilter === 'all' ? `${ticker} has no pool yet.` : `${ticker} has no pool on ${chain(chainFilter).name}.`}
+            </p>
+          ) : (
+            <VenueCardList ranked={ranked} side={side} selectedId={selected?.id ?? null} onSelect={(id) => (setChosenId(id), setPinned(null))} maxTvl={maxTvl} />
+          )}
+          <p className="m-0 border-t border-row px-[18px] py-3 text-xs text-muted">
+            Estimates from the liquidity each route can reach, the pool fee and a typical network fee. The swap panel shows the live quote.
+            {noPool > 0 && ` ${noPool} more token${noPool === 1 ? ' has' : 's have'} no pool yet.`}
+          </p>
+        </section>
+
+        {/* Swap */}
+        <div className="flex flex-col gap-3 lg:col-start-2 xl:sticky xl:top-[76px] xl:col-start-3 xl:row-start-1">
+          {detail && ticker ? (
+            <TradePanel
+              ticker={ticker}
+              stockName={index?.stocks.find((s) => s.ticker === ticker)?.name ?? detail.underlying.name}
+              detail={detail}
+              ranked={ranked}
+              selected={selected}
+              side={side}
+              usd={usd}
+              refPrice={summary.ref}
+              onSideChange={setSide}
+              onUsdChange={setUsd}
+              onSelect={(id) => (setChosenId(id), setPinned(null))}
+              pinned={pinned}
+              onClearPinned={() => setPinned(null)}
+            />
+          ) : (
+            <div className="rounded-[14px] border border-line bg-surface p-4 text-[13px] text-dim">Pick a stock to quote a swap.</div>
+          )}
+          <UniswapContracts />
+          {index && (
+            <p className="m-0 px-1 text-xs text-muted">
+              {formatUsd(chains.reduce((s, c) => s + c.tvl, 0))} of pool liquidity across {chains.length} chains.{' '}
+              <Link to="/methodology" className="text-dim hover:text-ink">
+                How venues are ranked
+              </Link>
+            </p>
+          )}
         </div>
       </div>
     </div>

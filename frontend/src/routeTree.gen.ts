@@ -11,11 +11,15 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as CompareRouteImport } from './routes/compare'
-import { Route as IssuersRouteImport } from './routes/issuers'
+import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
+import { Route as MethodologyRouteImport } from './routes/methodology'
 import { Route as RobotsDottxtRouteImport } from './routes/robots[.]txt'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as TradeRouteImport } from './routes/trade'
+import { Route as ChainsIndexRouteImport } from './routes/chains.index'
 import { Route as ChainsSlugRouteImport } from './routes/chains.$slug'
+import { Route as IssuersIndexRouteImport } from './routes/issuers.index'
+import { Route as IssuersIdRouteImport } from './routes/issuers.$id'
 import { Route as StocksTickerRouteImport } from './routes/stocks.$ticker'
 
 const IndexRoute = IndexRouteImport.update({
@@ -28,9 +32,14 @@ const CompareRoute = CompareRouteImport.update({
   path: '/compare',
   getParentRoute: () => rootRouteImport,
 } as any)
-const IssuersRoute = IssuersRouteImport.update({
-  id: '/issuers',
-  path: '/issuers',
+const LlmsDottxtRoute = LlmsDottxtRouteImport.update({
+  id: '/llms.txt',
+  path: '/llms.txt',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MethodologyRoute = MethodologyRouteImport.update({
+  id: '/methodology',
+  path: '/methodology',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RobotsDottxtRoute = RobotsDottxtRouteImport.update({
@@ -48,9 +57,24 @@ const TradeRoute = TradeRouteImport.update({
   path: '/trade',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ChainsIndexRoute = ChainsIndexRouteImport.update({
+  id: '/chains/',
+  path: '/chains/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ChainsSlugRoute = ChainsSlugRouteImport.update({
   id: '/chains/$slug',
   path: '/chains/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const IssuersIndexRoute = IssuersIndexRouteImport.update({
+  id: '/issuers/',
+  path: '/issuers/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const IssuersIdRoute = IssuersIdRouteImport.update({
+  id: '/issuers/$id',
+  path: '/issuers/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
 const StocksTickerRoute = StocksTickerRouteImport.update({
@@ -62,76 +86,104 @@ const StocksTickerRoute = StocksTickerRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/compare': typeof CompareRoute
-  '/issuers': typeof IssuersRoute
+  '/llms.txt': typeof LlmsDottxtRoute
+  '/methodology': typeof MethodologyRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/trade': typeof TradeRoute
   '/chains/$slug': typeof ChainsSlugRoute
+  '/issuers/$id': typeof IssuersIdRoute
   '/stocks/$ticker': typeof StocksTickerRoute
+  '/chains/': typeof ChainsIndexRoute
+  '/issuers/': typeof IssuersIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/compare': typeof CompareRoute
-  '/issuers': typeof IssuersRoute
+  '/llms.txt': typeof LlmsDottxtRoute
+  '/methodology': typeof MethodologyRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/trade': typeof TradeRoute
   '/chains/$slug': typeof ChainsSlugRoute
+  '/issuers/$id': typeof IssuersIdRoute
   '/stocks/$ticker': typeof StocksTickerRoute
+  '/chains': typeof ChainsIndexRoute
+  '/issuers': typeof IssuersIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/compare': typeof CompareRoute
-  '/issuers': typeof IssuersRoute
+  '/llms.txt': typeof LlmsDottxtRoute
+  '/methodology': typeof MethodologyRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/trade': typeof TradeRoute
   '/chains/$slug': typeof ChainsSlugRoute
+  '/issuers/$id': typeof IssuersIdRoute
   '/stocks/$ticker': typeof StocksTickerRoute
+  '/chains/': typeof ChainsIndexRoute
+  '/issuers/': typeof IssuersIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/compare'
-    | '/issuers'
+    | '/llms.txt'
+    | '/methodology'
     | '/robots.txt'
     | '/sitemap.xml'
     | '/trade'
     | '/chains/$slug'
+    | '/issuers/$id'
     | '/stocks/$ticker'
+    | '/chains/'
+    | '/issuers/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/compare'
-    | '/issuers'
+    | '/llms.txt'
+    | '/methodology'
     | '/robots.txt'
     | '/sitemap.xml'
     | '/trade'
     | '/chains/$slug'
+    | '/issuers/$id'
     | '/stocks/$ticker'
+    | '/chains'
+    | '/issuers'
   id:
     | '__root__'
     | '/'
     | '/compare'
-    | '/issuers'
+    | '/llms.txt'
+    | '/methodology'
     | '/robots.txt'
     | '/sitemap.xml'
     | '/trade'
     | '/chains/$slug'
+    | '/issuers/$id'
     | '/stocks/$ticker'
+    | '/chains/'
+    | '/issuers/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   CompareRoute: typeof CompareRoute
-  IssuersRoute: typeof IssuersRoute
+  LlmsDottxtRoute: typeof LlmsDottxtRoute
+  MethodologyRoute: typeof MethodologyRoute
   RobotsDottxtRoute: typeof RobotsDottxtRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   TradeRoute: typeof TradeRoute
   ChainsSlugRoute: typeof ChainsSlugRoute
+  IssuersIdRoute: typeof IssuersIdRoute
   StocksTickerRoute: typeof StocksTickerRoute
+  ChainsIndexRoute: typeof ChainsIndexRoute
+  IssuersIndexRoute: typeof IssuersIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -150,11 +202,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CompareRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/issuers': {
-      id: '/issuers'
-      path: '/issuers'
-      fullPath: '/issuers'
-      preLoaderRoute: typeof IssuersRouteImport
+    '/llms.txt': {
+      id: '/llms.txt'
+      path: '/llms.txt'
+      fullPath: '/llms.txt'
+      preLoaderRoute: typeof LlmsDottxtRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/methodology': {
+      id: '/methodology'
+      path: '/methodology'
+      fullPath: '/methodology'
+      preLoaderRoute: typeof MethodologyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/robots.txt': {
@@ -178,11 +237,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TradeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/chains/': {
+      id: '/chains/'
+      path: '/chains'
+      fullPath: '/chains/'
+      preLoaderRoute: typeof ChainsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/chains/$slug': {
       id: '/chains/$slug'
       path: '/chains/$slug'
       fullPath: '/chains/$slug'
       preLoaderRoute: typeof ChainsSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/issuers/': {
+      id: '/issuers/'
+      path: '/issuers'
+      fullPath: '/issuers/'
+      preLoaderRoute: typeof IssuersIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/issuers/$id': {
+      id: '/issuers/$id'
+      path: '/issuers/$id'
+      fullPath: '/issuers/$id'
+      preLoaderRoute: typeof IssuersIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/stocks/$ticker': {
@@ -198,12 +278,16 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   CompareRoute: CompareRoute,
-  IssuersRoute: IssuersRoute,
+  LlmsDottxtRoute: LlmsDottxtRoute,
+  MethodologyRoute: MethodologyRoute,
   RobotsDottxtRoute: RobotsDottxtRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   TradeRoute: TradeRoute,
   ChainsSlugRoute: ChainsSlugRoute,
+  IssuersIdRoute: IssuersIdRoute,
   StocksTickerRoute: StocksTickerRoute,
+  ChainsIndexRoute: ChainsIndexRoute,
+  IssuersIndexRoute: IssuersIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -1,8 +1,31 @@
 import { useMemo, useState } from 'react'
-import { Calculator, ChevronDown, ChevronUp, Coins, RefreshCw } from 'lucide-react'
 import type { IssuerRecord, TokenDeploymentView } from '~/lib/types'
 import { formatMultiplier, formatUsd, simulateDividend } from '~/lib/format'
-import { chainMeta, DividendChip, shortProviderName } from '~/components/chips/Badges'
+import { issuerName, issuerRank } from '~/lib/issuers'
+import { sortChainIds } from '~/lib/chains'
+import { DividendChip } from '~/components/chips/Badges'
+import { ChainPill } from '~/components/ui/primitives'
+
+interface Policy {
+  key: string
+  issuerId: string
+  name: string
+  wrapped: boolean
+  mode: string
+  label: string
+  symbols: string[]
+  chains: string[]
+  multiplier: number
+  issuer?: IssuerRecord
+}
+
+function numInput(raw: string, set: (v: string) => void) {
+  const v = raw.replace(/,/g, '')
+  if (v === '' || /^\d*\.?\d*$/.test(v)) set(v)
+}
+
+const inputCls =
+  'num mt-1 h-9 w-full rounded-lg border border-edge bg-canvas px-2.5 text-[13px] text-ink outline-none focus-visible:border-focus'
 
 export function DividendSimulator({
   ticker,
@@ -16,200 +39,122 @@ export function DividendSimulator({
   referencePrice: number | null
 }) {
   const [openCalc, setOpenCalc] = useState(false)
-  const [sharesInput, setSharesInput] = useState('100')
-  const [dividendInput, setDividendInput] = useState(ticker === 'NKE' ? '0.41' : '0.25')
-  const [withholdingPct, setWithholdingPct] = useState(30)
-  const [reinvestmentPrice, setReinvestmentPrice] = useState(referencePrice?.toString() ?? '')
-
-  const shares =
-    sharesInput.trim() !== '' && Number.isFinite(Number(sharesInput))
-      ? Math.max(0, Number(sharesInput))
-      : 0
-  const dividendPerShare =
-    dividendInput.trim() !== '' && Number.isFinite(Number(dividendInput))
-      ? Math.max(0, Number(dividendInput))
-      : 0
+  const [sharesText, setSharesText] = useState('100')
+  const [dpsText, setDpsText] = useState('0.25')
+  const [withholding, setWithholding] = useState(30)
+  const [priceText, setPriceText] = useState(referencePrice ? referencePrice.toFixed(2) : '')
 
   const sim = simulateDividend({
-    shares,
-    dividendPerShare,
-    sharePriceUsd: reinvestmentPrice.trim() ? Number(reinvestmentPrice) : null,
-    withholdingPct,
+    shares: Number(sharesText) || 0,
+    dividendPerShare: Number(dpsText) || 0,
+    sharePriceUsd: priceText.trim() ? Number(priceText) : null,
+    withholdingPct: withholding,
   })
 
-  // Deduplicate by (issuer_id, is_wrapped) so multi-chain issuers don't repeat identical rules 3-4×
-  const uniquePolicies = useMemo(() => {
-    const issuerMap = new Map(issuers.map((i) => [i.id, i]))
-    const grouped = new Map<
-      string,
-      {
-        key: string
-        issuerId: string
-        issuerName: string
-        isWrapped: boolean
-        dividendMode: string
-        dividendLabel: string
-        symbols: string[]
-        chains: string[]
-        multiplier: number
-        issuer?: IssuerRecord
-      }
-    >()
-
-    for (const dep of deployments) {
-      const key = `${dep.issuer_id}:${dep.is_wrapped ? 'wrapped' : 'std'}`
-      const existing = grouped.get(key)
-      if (!existing) {
+  // One row per issuer (and wrapper), so multi-chain issuers don't repeat identical rules.
+  const policies = useMemo(() => {
+    const byId = new Map(issuers.map((i) => [i.id, i]))
+    const grouped = new Map<string, Policy>()
+    for (const d of deployments) {
+      if (d.status === 'terminated') continue
+      const key = `${d.issuer_id}:${d.is_wrapped ? 'w' : 's'}`
+      const g = grouped.get(key)
+      if (!g) {
         grouped.set(key, {
           key,
-          issuerId: dep.issuer_id,
-          issuerName: shortProviderName(dep.issuer_id, dep.issuer_name),
-          isWrapped: dep.is_wrapped,
-          dividendMode: dep.dividend_mode,
-          dividendLabel: dep.dividend_chip_label,
-          symbols: [dep.token_symbol],
-          chains: [dep.chain_id],
-          multiplier: dep.ui_multiplier,
-          issuer: issuerMap.get(dep.issuer_id),
+          issuerId: d.issuer_id,
+          name: issuerName(d.issuer_id, d.issuer_name),
+          wrapped: d.is_wrapped,
+          mode: d.dividend_mode,
+          label: d.dividend_chip_label,
+          symbols: [d.token_symbol],
+          chains: [d.chain_id],
+          multiplier: d.ui_multiplier,
+          issuer: byId.get(d.issuer_id),
         })
       } else {
-        if (!existing.symbols.includes(dep.token_symbol)) existing.symbols.push(dep.token_symbol)
-        if (!existing.chains.includes(dep.chain_id)) existing.chains.push(dep.chain_id)
-        if (Math.abs(dep.ui_multiplier - 1) > Math.abs(existing.multiplier - 1)) {
-          existing.multiplier = dep.ui_multiplier
-        }
+        if (!g.symbols.includes(d.token_symbol)) g.symbols.push(d.token_symbol)
+        if (!g.chains.includes(d.chain_id)) g.chains.push(d.chain_id)
+        if (Math.abs(d.ui_multiplier - 1) > Math.abs(g.multiplier - 1)) g.multiplier = d.ui_multiplier
       }
     }
-    return Array.from(grouped.values())
+    return [...grouped.values()].sort((a, b) => issuerRank(a.issuerId) - issuerRank(b.issuerId))
   }, [deployments, issuers])
 
   return (
-    <div className="space-y-3">
-      {/* Deduplicated per-issuer dividend policies */}
-      <div className="divide-y divide-slate-800/60 rounded-xl border border-slate-800/80 bg-[#0b1117]">
-        {uniquePolicies.map((pol) => {
-          const isDinariStandard = pol.dividendMode === 'cash_stablecoin_kyc'
-          return (
-            <div key={pol.key} className="p-3.5 text-xs space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-white">
-                    {pol.issuerName}
-                    {pol.isWrapped ? ' (Wrapped)' : ''}
-                  </span>
-                  <span className="font-mono text-[11px] text-slate-400">
-                    {pol.symbols.join(', ')}
-                  </span>
-                  <span className="text-[10px] text-slate-500">
-                    ({pol.chains.map((c) => chainMeta(c).short).join(', ')})
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <DividendChip
-                    mode={pol.dividendMode}
-                    label={pol.dividendLabel}
-                    multiplier={pol.multiplier}
-                    compact
-                  />
-                  {Math.abs(pol.multiplier - 1) > 0.0001 && (
-                    <span className="font-mono text-[11px] text-emerald-300">
-                      {formatMultiplier(pol.multiplier)}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <p className="leading-relaxed text-slate-300">
-                {pol.isWrapped
-                  ? 'Wrapped dShares automatically reinvest net dividends inside the wrapper share rate rather than paying cash.'
-                  : pol.issuer?.dividend_details}
-              </p>
-
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
-                <span>
-                  Payout:{' '}
-                  <strong className="text-slate-200">
-                    {isDinariStandard ? 'USD+ cash (KYC wallet only)' : 'Auto-reinvested'}
-                  </strong>
+    <div className="flex flex-col gap-4">
+      <ul className="m-0 list-none divide-y divide-row p-0">
+        {policies.map((p) => (
+          <li key={p.key} className="flex flex-col gap-1.5 py-3 first:pt-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-ink">
+                  {p.name}
+                  {p.wrapped ? ' (wrapped)' : ''}
                 </span>
-                {pol.issuer && (
-                  <span>
-                    {pol.issuer.dividend_withholding_note} {pol.issuer.dividend_fee_note}
+                <span className="font-mono text-xs text-muted">{p.symbols.join(', ')}</span>
+                {sortChainIds(p.chains).map((c) => (
+                  <ChainPill key={c} id={c} size="sm" />
+                ))}
+              </div>
+              <span className="flex items-center gap-2">
+                <DividendChip mode={p.mode} label={p.label} multiplier={p.multiplier} compact />
+                {Math.abs(p.multiplier - 1) > 0.0001 && (
+                  <span className="num text-xs text-dim" title="Shares backing each token today">
+                    {formatMultiplier(p.multiplier)} per token
                   </span>
                 )}
-              </div>
+              </span>
             </div>
-          )
-        })}
-      </div>
+            <p className="m-0 text-[13px] leading-relaxed text-dim">
+              {p.wrapped
+                ? 'Wrapped dShares reinvest net dividends inside the wrapper share rate instead of paying cash.'
+                : p.issuer?.dividend_details}
+            </p>
+            {p.issuer && (p.issuer.dividend_withholding_note || p.issuer.dividend_fee_note) && (
+              <p className="m-0 text-xs text-muted">
+                {[p.issuer.dividend_withholding_note, p.issuer.dividend_fee_note].filter(Boolean).join(' ')}
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
 
-      {/* Collapsible "What If" Calculator */}
       <div>
         <button
           type="button"
+          aria-expanded={openCalc}
           onClick={() => setOpenCalc((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0b1117] px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-emerald-500/40 hover:text-white"
+          className="h-8 rounded-lg border border-strong bg-transparent px-3 text-xs font-medium text-ink hover:border-focus"
         >
-          <Calculator className="h-3.5 w-3.5 text-emerald-400" />
-          {openCalc ? 'Hide' : 'Open'} Dividend What-If Calculator
-          {openCalc ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          {openCalc ? 'Hide' : 'Open'} the dividend calculator
         </button>
 
         {openCalc && (
-          <div className="mt-2.5 rounded-xl border border-slate-800/80 bg-[#0b1117] p-3.5 space-y-3">
-            <div className="grid gap-2.5 sm:grid-cols-3">
-              <div>
-                <label className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
-                  Shares Held
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={sharesInput}
-                  onChange={(e) => {
-                    const raw = e.target.value.replace(/,/g, '')
-                    if (raw === '' || /^\d*\.?\d*$/.test(raw)) setSharesInput(raw)
-                  }}
-                  onBlur={() => {
-                    if (sharesInput.trim() === '') setSharesInput('0')
-                  }}
-                  placeholder="0"
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white outline-none focus:border-emerald-500"
-                />
-              </div>
-              <div>
-                <label className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
-                  Dividend / Share ($)
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={dividendInput}
-                  onChange={(e) => {
-                    const raw = e.target.value.replace(/,/g, '')
-                    if (raw === '' || /^\d*\.?\d*$/.test(raw)) setDividendInput(raw)
-                  }}
-                  onBlur={() => {
-                    if (dividendInput.trim() === '') setDividendInput('0')
-                  }}
-                  placeholder="0"
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white outline-none focus:border-emerald-500"
-                />
-              </div>
-              <div>
-                <label className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
-                  US Withholding
-                </label>
-                <div className="mt-1 flex gap-1">
+          <div className="mt-3 flex flex-col gap-3 rounded-lg border border-line bg-canvas p-4">
+            <p className="m-0 text-xs text-muted">
+              What one {ticker} dividend looks like under each treatment. Enter your own figures; nothing here is fetched.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="block text-xs text-muted">
+                Shares held
+                <input className={inputCls} inputMode="decimal" value={sharesText} onChange={(e) => numInput(e.target.value, setSharesText)} />
+              </label>
+              <label className="block text-xs text-muted">
+                Dividend per share ($)
+                <input className={inputCls} inputMode="decimal" value={dpsText} onChange={(e) => numInput(e.target.value, setDpsText)} />
+              </label>
+              <div className="text-xs text-muted">
+                <span id="wh-label">US withholding</span>
+                <div role="group" aria-labelledby="wh-label" className="mt-1 flex gap-1">
                   {[0, 15, 30].map((rate) => (
                     <button
                       key={rate}
                       type="button"
-                      onClick={() => setWithholdingPct(rate)}
-                      className={`flex-1 rounded-lg border py-1.5 font-mono text-xs transition ${
-                        withholdingPct === rate
-                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
-                          : 'border-slate-800 bg-slate-900 text-slate-400'
+                      aria-pressed={withholding === rate}
+                      onClick={() => setWithholding(rate)}
+                      className={`num h-9 flex-1 rounded-lg border text-[13px] ${
+                        withholding === rate ? 'border-focus bg-chip text-ink' : 'border-edge bg-transparent text-dim'
                       }`}
                     >
                       {rate}%
@@ -219,72 +164,47 @@ export function DividendSimulator({
               </div>
             </div>
 
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              <div className="rounded-lg border border-amber-500/20 bg-amber-500/[0.04] p-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                  <Coins className="h-3.5 w-3.5" />
-                  Cash USD+ (Dinari Standard)
-                </div>
-                <div className="mt-2 space-y-1 font-mono text-xs text-slate-300">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Gross</span>
-                    <span>{formatUsd(sim.grossUsd, false)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Withholding ({withholdingPct}%)</span>
-                    <span>-{formatUsd(sim.withholdingUsd, false)}</span>
-                  </div>
-                  <div className="flex justify-between border-t border-slate-800 pt-1 font-bold text-white">
-                    <span>Net payout</span>
-                    <span>{formatUsd(sim.netCashUsd, false)}</span>
-                  </div>
-                </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-lg border border-line bg-surface p-3.5">
+                <div className="text-[13px] font-semibold">Paid in cash (Dinari dShares)</div>
+                <dl className="num m-0 mt-2 grid grid-cols-[1fr_auto] gap-y-1 text-[13px]">
+                  <dt className="text-muted">Gross</dt>
+                  <dd className="m-0 text-right">{formatUsd(sim.grossUsd, false)}</dd>
+                  <dt className="text-muted">Withholding ({withholding}%)</dt>
+                  <dd className="m-0 text-right">−{formatUsd(sim.withholdingUsd, false)}</dd>
+                  <dt className="border-t border-row pt-1 font-semibold">Net in USD+</dt>
+                  <dd className="m-0 border-t border-row pt-1 text-right font-semibold">{formatUsd(sim.netCashUsd, false)}</dd>
+                </dl>
                 {!sim.dinariEligiblePayout && (
-                  <p className="mt-1.5 text-[11px] text-amber-300">
-                    Below Dinari’s $0.10 minimum distribution threshold.
-                  </p>
+                  <p className="m-0 mt-2 text-xs text-warn-soft">Below Dinari’s $0.10 minimum distribution.</p>
                 )}
               </div>
-
-              <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/[0.04] p-3">
+              <div className="rounded-lg border border-line bg-surface p-3.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    Auto-Reinvested Multiplier
-                  </span>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    min="0"
-                    step="any"
-                    value={reinvestmentPrice}
-                    onChange={(e) => setReinvestmentPrice(e.target.value)}
-                    placeholder="Price $"
-                    title="Share price for reinvestment ($)"
-                    className="w-20 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-white outline-none"
-                  />
+                  <span className="text-[13px] font-semibold">Reinvested (multiplier)</span>
+                  <label className="flex items-center gap-1.5 text-xs text-muted">
+                    Price $
+                    <input
+                      className="num h-7 w-20 rounded-md border border-edge bg-canvas px-2 text-xs text-ink outline-none focus-visible:border-focus"
+                      inputMode="decimal"
+                      value={priceText}
+                      onChange={(e) => numInput(e.target.value, setPriceText)}
+                      aria-label="Share price used for reinvestment"
+                    />
+                  </label>
                 </div>
-                <div className="mt-2 space-y-1 font-mono text-xs text-slate-300">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Added exposure</span>
-                    <span className="text-emerald-300">
-                      {sim.reinvestedExtraShares === null
-                        ? '—'
-                        : `+${sim.reinvestedExtraShares.toFixed(4)} sh`}
-                    </span>
-                  </div>
-                  <div className="flex justify-between border-t border-slate-800 pt-1 font-bold text-white">
-                    <span>New share backing</span>
-                    <span>
-                      {sim.newEffectiveShares === null
-                        ? '—'
-                        : `${sim.newEffectiveShares.toFixed(4)} sh`}
-                    </span>
-                  </div>
-                </div>
-                <p className="mt-1.5 text-[10px] text-slate-400">
-                  Coinbase terms also deduct a 5% gross dividend fee (net ≈{' '}
-                  {formatUsd(sim.coinbaseNetAfterFeeUsd, false)}).
+                <dl className="num m-0 mt-2 grid grid-cols-[1fr_auto] gap-y-1 text-[13px]">
+                  <dt className="text-muted">Added shares</dt>
+                  <dd className="m-0 text-right text-up">
+                    {sim.reinvestedExtraShares === null ? '—' : `+${sim.reinvestedExtraShares.toFixed(4)}`}
+                  </dd>
+                  <dt className="border-t border-row pt-1 font-semibold">New backing</dt>
+                  <dd className="m-0 border-t border-row pt-1 text-right font-semibold">
+                    {sim.newEffectiveShares === null ? '—' : `${sim.newEffectiveShares.toFixed(4)} sh`}
+                  </dd>
+                </dl>
+                <p className="m-0 mt-2 text-xs text-muted">
+                  Coinbase terms also deduct a 5% fee on gross dividends (net ≈ {formatUsd(sim.coinbaseNetAfterFeeUsd, false)}).
                 </p>
               </div>
             </div>

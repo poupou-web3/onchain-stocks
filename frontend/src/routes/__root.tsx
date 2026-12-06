@@ -1,45 +1,60 @@
 import { useEffect } from 'react'
 import {
   HeadContent,
+  Link,
   Outlet,
   Scripts,
   createRootRouteWithContext,
+  type ErrorComponentProps,
 } from '@tanstack/react-router'
 import type { QueryClient } from '@tanstack/react-query'
 import { AppShell } from '~/components/layout/AppShell'
 import { Web3Provider } from '~/components/wallet/Web3Provider'
+import { siteJsonLd } from '~/lib/seo'
 import appCss from '~/styles/app.css?url'
 
 export interface RouterContext {
   queryClient: QueryClient
 }
 
+const FONTS =
+  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap'
+
 export const Route = createRootRouteWithContext<RouterContext>()({
   head: () => ({
     meta: [
       { charSet: 'utf-8' },
-      {
-        name: 'viewport',
-        content: 'width=device-width, initial-scale=1, viewport-fit=cover',
-      },
-      { name: 'theme-color', content: '#0b1117' },
+      { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
+      { name: 'theme-color', content: '#0A0C10' },
+      { name: 'color-scheme', content: 'dark' },
       { name: 'apple-mobile-web-app-capable', content: 'yes' },
       { name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent' },
-      { title: 'StockChain — Tokenized Stocks Liquidity & Dividend Explorer (Base + Robinhood Chain)' },
+      { name: 'application-name', content: 'StockChain' },
+      { title: 'StockChain: tokenized stocks on every chain' },
       {
         name: 'description',
         content:
-          'Compare tokenized stock liquidity, all trading pairs, 24h DEX volume, on-chain supply, ERC-8056 dividend multipliers, and minting/redemption rules across Base and Robinhood Chain.',
+          'See where the liquidity is for tokenized stocks from Robinhood, xStocks, Ondo, Backpack, Coinbase and Dinari on Base, Robinhood Chain, Solana, Ethereum, BSC and Hedera, then trade at the deepest venue.',
       },
     ],
     links: [
+      { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
+      { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossOrigin: 'anonymous' },
+      { rel: 'stylesheet', href: FONTS },
       { rel: 'stylesheet', href: appCss },
       { rel: 'manifest', href: '/manifest.webmanifest' },
       { rel: 'icon', href: '/icons/icon.svg', type: 'image/svg+xml' },
       { rel: 'apple-touch-icon', href: '/icons/icon.svg' },
+      { rel: 'alternate', type: 'text/plain', href: '/llms.txt', title: 'llms.txt' },
     ],
+    scripts: siteJsonLd().map((schema) => ({
+      type: 'application/ld+json',
+      children: JSON.stringify(schema),
+    })),
   }),
   component: RootDocument,
+  notFoundComponent: NotFound,
+  errorComponent: RouteError,
 })
 
 function RootDocument() {
@@ -52,11 +67,11 @@ function RootDocument() {
   }, [])
 
   return (
-    <html lang="en" className="dark">
+    <html lang="en" className="dark" suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>
-      <body className="min-h-screen bg-[#0b1117] text-slate-100 antialiased">
+      <body className="min-h-screen bg-canvas text-ink antialiased" suppressHydrationWarning>
         <Web3Provider queryClient={queryClient}>
           <AppShell>
             <Outlet />
@@ -65,5 +80,41 @@ function RootDocument() {
         <Scripts />
       </body>
     </html>
+  )
+}
+
+function NotFound() {
+  return (
+    <div className="mx-auto max-w-lg py-16 text-center">
+      <h1 className="text-2xl font-semibold tracking-[-0.02em]">Page not found</h1>
+      <p className="mt-2 text-dim">
+        This stock, chain or issuer is not in the catalogue. Search for it, or go back to the explorer.
+      </p>
+      <Link
+        to="/"
+        className="mt-6 inline-flex h-9 items-center rounded-lg bg-ink px-4 text-[13px] font-semibold text-canvas"
+      >
+        Open the explorer
+      </Link>
+    </div>
+  )
+}
+
+function RouteError({ error, reset }: ErrorComponentProps) {
+  return (
+    <div className="mx-auto max-w-lg py-16 text-center">
+      <h1 className="text-2xl font-semibold tracking-[-0.02em]">Data is unavailable right now</h1>
+      <p className="mt-2 text-dim">
+        The market feed did not answer. Try again in a moment.
+      </p>
+      <p className="mt-2 font-mono text-xs text-muted">{error instanceof Error ? error.message : String(error)}</p>
+      <button
+        type="button"
+        onClick={reset}
+        className="mt-6 inline-flex h-9 items-center rounded-lg bg-ink px-4 text-[13px] font-semibold text-canvas"
+      >
+        Try again
+      </button>
+    </div>
   )
 }

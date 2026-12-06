@@ -1,749 +1,563 @@
 import { useMemo, useState } from 'react'
-import { createFileRoute, Link } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
-import { ArrowUpDown, ArrowUpRight, ChevronDown, Search, Star, X } from 'lucide-react'
-import { fetchChains, fetchStocks, type StocksFilterParams } from '~/lib/api'
-import { formatPrice, formatUsd } from '~/lib/format'
-import { buildSeoHead } from '~/lib/seo'
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
+import { useSuspenseQuery } from '@tanstack/react-query'
+import { chain } from '~/lib/chains'
+import { issuerName } from '~/lib/issuers'
+import { formatNumber, formatUsd, plural } from '~/lib/format'
+import { buildSeoHead, faqJsonLd, absoluteUrl, seoUsd } from '~/lib/seo'
+import { useFavorites } from '~/lib/favorites'
 import {
-  computeWatchlistVerdict,
-  useFavorites,
-  type StockVenueRecommendation,
-} from '~/lib/favorites'
-import { chainMeta, shortProviderName, StockAvatar } from '~/components/chips/Badges'
-import { WatchlistVerdictCard } from '~/components/explorer/WatchlistVerdictCard'
-import type { ChainSummary, ProviderChainVenue, StockListItem } from '~/lib/types'
+  activeChains,
+  issuerTotals,
+  LIQUID_VENUE_USD,
+  marketQuery,
+  type MarketIndex,
+  type MarketVenue,
+} from '~/lib/market'
+import { buildRow, StockTable, type SortKey } from '~/components/explorer/StockTable'
+import {
+  ArrowUpRightIcon,
+  ChainDot,
+  CompareIcon,
+  InfoIcon,
+  InfoTip,
+  listJoin,
+  Meter,
+  PageHeader,
+  pct,
+  SearchIcon,
+  Segmented,
+  SegmentStrip,
+  Switch,
+} from '~/components/ui/primitives'
 
-const PROVIDERS = [
-  { id: '', label: 'All Providers' },
-  { id: 'robinhood', label: 'Robinhood' },
-  { id: 'coinbase', label: 'Coinbase' },
-  { id: 'backpack', label: 'Backpack' },
-  { id: 'xstocks', label: 'xStocks' },
-  { id: 'ondo', label: 'Ondo' },
-  { id: 'dinari', label: 'Dinari' },
-  { id: 'sodax', label: 'SODAX' },
-]
+interface ExplorerSearch {
+  chain?: string
+  issuer?: string
+  sort?: SortKey
+  q?: string
+  tab?: 'watch'
+}
+
+const PAGE = 25
+
+function splitList(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined
+  const parts = v
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => /^[a-z0-9-]+$/.test(s))
+  return parts.length ? [...new Set(parts)].join(',') : undefined
+}
 
 export const Route = createFileRoute('/')({
-  loader: async () => {
-    const [chains, stocks] = await Promise.all([
-      fetchChains(false),
-      fetchStocks({ sort: 'tvl', order: 'desc', limit: 60 }),
-    ])
-    return { chains, stocks }
+  validateSearch: (s: Record<string, unknown>): ExplorerSearch => ({
+    chain: splitList(s.chain),
+    issuer: splitList(s.issuer),
+    sort: s.sort === 'vol' || s.sort === 'spread' ? s.sort : undefined,
+    q: typeof s.q === 'string' && s.q.trim() ? s.q.trim().slice(0, 64) : undefined,
+    tab: s.tab === 'watch' ? 'watch' : undefined,
+  }),
+  // The index travels to the client once, in the dehydrated query cache (see router.tsx).
+  loader: async ({ context }) => {
+    await context.queryClient.ensureQueryData(marketQuery)
   },
-  head: () =>
-    buildSeoHead({
-      title: 'Tokenized Stocks Explorer — Base, Robinhood, Solana, X Layer, Ink, Hedera & More',
-      description:
-        'Compare tokenized stocks per Provider × Chain venue across Base, Robinhood Chain, Solana, Ethereum, BSC, X Layer (OKX), Ink (Kraken), HyperEVM, TON, and Hedera: non-blended TVL, 24h DEX volume, all trading pairs, pool fees, and dividend rules.',
+  head: ({ match }) => {
+    const index = match.context.queryClient.getQueryData(marketQuery.queryKey)
+    const d = index ? explorerFacts(index) : null
+    return buildSeoHead({
+      title: 'Tokenized stocks: liquidity and prices on every chain',
+      description: d
+        ? `${formatNumber(d.totalStocks, 0)} tokenized stocks from ${d.issuerCount} issuers on ${d.chainCount} chains. ${seoUsd(d.tvl)} in DEX liquidity and ${seoUsd(d.vol)} traded in 24 hours. Deepest chain: ${d.topChain.name} (${pct(d.topChain.tvl, d.tvl)} of TVL). Compare venues and trade at the deepest one.`
+        : 'Live liquidity, 24h volume and prices for tokenized stocks from every issuer on every chain.',
       path: '/',
-      jsonLd: {
-        '@context': 'https://schema.org',
-        '@type': 'Dataset',
-        name: 'Multi-Chain Tokenized Stocks Liquidity & Dividend Dataset',
-        description:
-          'Live Provider × Chain liquidity, on-chain supply, ERC-8056, ERC-4626, HTS & Token-2022 multipliers, and all observed DEX pairs across Base, Robinhood Chain, Solana, Ethereum, BSC, X Layer, Ink, HyperEVM, TON, and Hedera.',
-      },
-    }),
+      jsonLd: d
+        ? [
+            {
+              '@context': 'https://schema.org',
+              '@type': 'Dataset',
+              name: 'Tokenized stock liquidity by issuer and chain',
+              description:
+                'Pool liquidity (TVL), rolling 24-hour volume, prices and pool counts for tokenized stocks, counted per issuer and chain. Refreshed continuously from DEX Screener and on-chain reads.',
+              url: absoluteUrl('/'),
+              creator: { '@type': 'Organization', name: 'StockChain' },
+              isAccessibleForFree: true,
+              dateModified: index!.generatedAt,
+              variableMeasured: ['TVL (USD)', '24h volume (USD)', 'Pool count', 'Venue price (USD)', 'Venue spread (bps)'],
+              spatialCoverage: d.chains.map((c) => c.name).join(', '),
+            },
+            {
+              '@context': 'https://schema.org',
+              '@type': 'ItemList',
+              name: 'Tokenized stocks by liquidity',
+              itemListElement: index!.stocks.slice(0, 25).map((s, i) => ({
+                '@type': 'ListItem',
+                position: i + 1,
+                url: absoluteUrl(`/stocks/${s.ticker}`),
+                name: `${s.ticker} · ${s.name}`,
+              })),
+            },
+            faqJsonLd(d.faq),
+          ]
+        : undefined,
+    })
+  },
   component: ExplorerPage,
 })
 
+/** Plain facts reused by the meta description, the FAQ block and JSON-LD. */
+function explorerFacts(index: MarketIndex) {
+  const chains = activeChains(index)
+  const tvl = chains.reduce((a, c) => a + c.tvl, 0)
+  const vol = chains.reduce((a, c) => a + c.vol, 0)
+  const pools = chains.reduce((a, c) => a + c.pools, 0)
+  const topChain = [...chains].sort((a, b) => b.tvl - a.tvl)[0]
+  const topVolChain = [...chains].sort((a, b) => b.vol - a.vol)[0]
+  const totals = issuerTotals(index.stocks)
+  const issuers = index.issuers.filter((i) => i.status === 'active' && i.deployments > 0)
+  const topIssuer = [...issuers].sort((a, b) => (totals[b.id]?.tvl ?? 0) - (totals[a.id]?.tvl ?? 0))[0]
+  const topStock = index.stocks[0]
+  const faq = [
+    {
+      q: 'Which chain has the most tokenized stock liquidity?',
+      a: `${topChain.name}, with ${seoUsd(topChain.tvl)} of the ${seoUsd(tvl)} in tokenized-stock DEX pools (${pct(topChain.tvl, tvl)}). ${topVolChain.name} has the most 24-hour volume: ${seoUsd(topVolChain.vol)}.`,
+    },
+    {
+      q: 'Which tokenized stock is the most liquid?',
+      a: topStock
+        ? `${topStock.ticker} (${topStock.name}) has ${seoUsd(topStock.tvl)} of pool liquidity across ${topStock.venues.filter((v) => v.pools > 0).length} issuer and chain venues. Its deepest venue is ${issuerName(topStock.venues[0].issuer)} on ${chain(topStock.venues[0].chain).name}, with ${seoUsd(topStock.venues[0].tvl)}.`
+        : 'No stock has pools yet.',
+    },
+    {
+      q: 'Who issues tokenized stocks?',
+      a: `${listJoin(issuers.map((i) => issuerName(i.id)))}. Each issuer’s token is a separate asset with its own pools, so liquidity is counted per issuer and chain. ${topIssuer ? `${issuerName(topIssuer.id)} has the most liquidity today.` : ''}`,
+    },
+    {
+      q: 'Where do these numbers come from?',
+      a: 'TVL is pool liquidity in USD as reported by DEX Screener for every pool that holds a stock token. 24h volume is DEX Screener’s rolling 24-hour USD volume for those pools. Prices come from each token’s deepest pool.',
+    },
+  ]
+  return {
+    chains,
+    tvl,
+    vol,
+    pools,
+    topChain,
+    totalStocks: index.totalStocks,
+    issuerCount: issuers.length,
+    chainCount: chains.length,
+    faq,
+  }
+}
+
 function ExplorerPage() {
-  const initial = Route.useLoaderData()
-  const { favorites, count: favCount, isFavorite, toggleFavorite, setFavorites, clearFavorites } =
-    useFavorites()
+  const { data } = useSuspenseQuery(marketQuery)
+  const search = Route.useSearch()
+  const navigate = useNavigate({ from: '/' })
+  const { favorites, count: favCount, isFavorite, toggleFavorite } = useFavorites()
+  const [hideSmall, setHideSmall] = useState(true)
+  const [shown, setShown] = useState(PAGE)
+  const [q, setQ] = useState(search.q ?? '')
 
-  const [search, setSearch] = useState('')
-  const [chainFilter, setChainFilter] = useState<string>('')
-  const [issuerFilter, setIssuerFilter] = useState<string>('')
-  const [onlyFavorites, setOnlyFavorites] = useState(false)
-  const [onlyLiquid, setOnlyLiquid] = useState(false)
-  const [sort, setSort] = useState<string>('tvl')
-  const [order, setOrder] = useState<'desc' | 'asc'>('desc')
-  const [page, setPage] = useState(1)
+  const facts = useMemo(() => explorerFacts(data), [data])
+  const chainIds = facts.chains.map((c) => c.id)
+  const totals = useMemo(() => issuerTotals(data.stocks), [data.stocks])
 
-  const favoritesParam = onlyFavorites && favorites.length > 0 ? favorites.join(',') : undefined
+  const selC = (search.chain?.split(',') ?? []).filter((c) => chainIds.includes(c))
+  const issuerIds = useMemo(() => {
+    const withVenues = new Set(data.stocks.flatMap((s) => s.venues.map((v) => v.issuer)))
+    return data.issuers
+      .filter((i) => i.status === 'active' && (withVenues.has(i.id) || i.deployments > 0))
+      .map((i) => i.id)
+  }, [data])
+  const selI = (search.issuer?.split(',') ?? []).filter((i) => issuerIds.includes(i))
+  const sort: SortKey = search.sort ?? 'tvl'
+  const tab = search.tab ?? 'all'
+  const filtered = selC.length > 0 || selI.length > 0
 
-  const filterParams: StocksFilterParams = {
-    q: search || undefined,
-    tickers: favoritesParam,
-    chain: chainFilter || undefined,
-    issuer: issuerFilter || undefined,
-    only_with_liquidity: onlyLiquid || undefined,
-    sort,
-    order,
-    page: onlyFavorites ? 1 : page,
-    limit: onlyFavorites ? 200 : 60,
+  const setSearch = (patch: Partial<ExplorerSearch>) => {
+    setShown(PAGE)
+    void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true, resetScroll: false })
+  }
+  const toggleIn = (list: string[], id: string) => {
+    const next = list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
+    return next.length ? next.join(',') : undefined
   }
 
-  const isInitialState =
-    !search &&
-    !onlyFavorites &&
-    !chainFilter &&
-    !issuerFilter &&
-    !onlyLiquid &&
-    sort === 'tvl' &&
-    order === 'desc' &&
-    page === 1
+  const okC = (c: string) => selC.length === 0 || selC.includes(c)
+  const okI = (i: string) => selI.length === 0 || selI.includes(i)
+  const sizeOk = (v: MarketVenue) => !hideSmall || v.tvl >= LIQUID_VENUE_USD
 
-  const { data: stocksData, isFetching } = useQuery({
-    queryKey: ['stocks', filterParams],
-    queryFn: () => fetchStocks(filterParams),
-    enabled: !onlyFavorites || favorites.length > 0,
-    initialData: isInitialState ? initial.stocks : undefined,
-    placeholderData: (prev) => prev ?? initial.stocks,
-  })
+  const needle = (search.q ?? '').toLowerCase()
+  const base = useMemo(() => {
+    const fav = new Set(favorites)
+    return data.stocks.filter((s) => {
+      if (tab === 'watch' && !fav.has(s.ticker)) return false
+      if (!needle) return true
+      return (
+        s.ticker.toLowerCase().includes(needle) ||
+        s.name.toLowerCase().includes(needle) ||
+        s.venues.some((v) => v.symbol.toLowerCase().includes(needle) || v.address.toLowerCase() === needle)
+      )
+    })
+  }, [data.stocks, favorites, tab, needle])
 
-  const emptyFavoritesList = onlyFavorites && favorites.length === 0
-  const stocks = emptyFavoritesList
-    ? { total: 0, page: 1, limit: 60, items: [] as StockListItem[] }
-    : (stocksData ?? initial.stocks)
-  const chains = initial.chains
+  const countWith = (fc: (c: string) => boolean, fi: (i: string) => boolean) =>
+    base.filter((s) => s.venues.some((v) => sizeOk(v) && fc(v.chain) && fi(v.issuer))).length
 
-  const verdict = useMemo(
-    () => (onlyFavorites && stocks.items.length > 0 ? computeWatchlistVerdict(stocks.items) : null),
-    [onlyFavorites, stocks.items],
-  )
+  const rows = useMemo(() => {
+    let out = base.map((s) => buildRow(s, (v) => sizeOk(v) && okC(v.chain) && okI(v.issuer)))
+    if (filtered) out = out.filter((r) => r.match.length > 0)
+    const key = (r: (typeof out)[number]) =>
+      sort === 'vol' ? r.stock.vol : sort === 'spread' ? (r.spread.outlier || r.spread.bps === null ? -1 : r.spread.bps) : filtered ? r.tvlInFilter : r.stock.tvl
+    return out.sort((a, b) => key(b) - key(a))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [base, hideSmall, search.chain, search.issuer, sort])
 
-  const toggleSort = (col: string) => {
-    setPage(1)
-    if (sort === col) {
-      setOrder((o) => (o === 'desc' ? 'asc' : 'desc'))
-    } else {
-      setSort(col)
-      setOrder('desc')
-    }
-  }
+  const cNames = selC.map((c) => chain(c).short)
+  const iNames = selI.map((i) => issuerName(i))
+  const n = rows.length
+  const noun = n === 1 ? 'stock has' : 'stocks have'
+  let summary = 'All venues on all chains. Pick chains and issuers to narrow down where to trade.'
+  if (selC.length && selI.length) summary = `${n} ${noun} a token from ${listJoin(iNames, 'or')} on ${listJoin(cNames, 'or')}.`
+  else if (selC.length) summary = `${n} ${noun} a venue on ${listJoin(cNames, 'or')}.`
+  else if (selI.length) summary = `${n} ${noun} a token from ${listJoin(iNames, 'or')}.`
 
-  const toggleChainFilter = (cid: string) => {
-    setChainFilter((prev) => (prev === cid ? '' : cid))
-    setPage(1)
-  }
+  const empty =
+    rows.length > 0
+      ? null
+      : selI.length === 1 && selI[0] === 'dinari'
+        ? 'Dinari tokens have no DEX pools. You mint and redeem them through Dinari, after KYC.'
+        : tab === 'watch'
+          ? 'No watched stocks match. Star a stock to add it to your watchlist.'
+          : needle
+            ? `No stock with pools matches “${search.q}”. Try the search in the header for the full catalogue.`
+            : 'No stock has a venue for this mix of chains and issuers.'
+
+  const maxChainTvl = Math.max(...facts.chains.map((c) => c.tvl))
+  const maxChainVol = Math.max(...facts.chains.map((c) => c.vol))
+  const issuerCards = issuerIds
+    .map((id) => ({ id, meta: data.issuers.find((i) => i.id === id)!, t: totals[id] }))
+    .sort((a, b) => (b.t?.tvl ?? 0) - (a.t?.tvl ?? 0))
+  const maxIssuerTvl = Math.max(0, ...issuerCards.map((c) => c.t?.tvl ?? 0))
 
   return (
-    <div className="space-y-4">
-      {/* Compact Page Header */}
-      <div className="flex items-baseline justify-between gap-2">
-        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-          <h1 className="text-lg font-semibold tracking-tight text-white sm:text-xl">
-            Tokenized Stocks
-          </h1>
-          <span className="text-xs text-slate-500">
-            Non-blended liquidity per Provider × Chain · 10 chains
-          </span>
-        </div>
-        <div className="shrink-0 font-mono text-xs text-slate-500">
-          {stocks.total.toLocaleString()} stocks{isFetching ? ' · …' : ''}
-        </div>
-      </div>
+    <div className="flex flex-col gap-[18px]">
+      <PageHeader
+        title="Tokenized stocks"
+        intro={`${formatNumber(facts.totalStocks, 0)} stocks from ${facts.issuerCount} issuers on ${facts.chainCount} chains. Liquidity is counted per issuer and chain, never blended.`}
+      >
+        <dl className="m-0 flex flex-wrap gap-8">
+          <HeaderStat label="Total TVL" value={formatUsd(facts.tvl)} />
+          <HeaderStat label="24h volume" value={formatUsd(facts.vol)} />
+          <HeaderStat label="Pools" value={formatNumber(facts.pools, 0)} />
+        </dl>
+      </PageHeader>
 
-      {/* Watchlist Verdict OR Interactive 5-Chain Overview + Filter Strip */}
-      {onlyFavorites && verdict ? (
-        <WatchlistVerdictCard
-          verdict={verdict}
-          favorites={favorites}
-          onClear={() => clearFavorites()}
-        />
-      ) : (
-        <section
-          aria-label="Filter by chain"
-          className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5"
-        >
-          {chains.map((c) => (
-            <ChainFilterCard
-              key={c.id}
-              chain={c}
-              active={chainFilter === c.id}
-              dimmed={Boolean(chainFilter && chainFilter !== c.id)}
-              onToggle={() => toggleChainFilter(c.id)}
-            />
-          ))}
-        </section>
-      )}
-
-      {/* Lightweight Filter Toolbar */}
-      <section className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1 max-w-sm">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-          <input
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value)
-              setPage(1)
-            }}
-            placeholder="Filter ticker, company, ISIN, or 0x…"
-            className="w-full rounded-xl border border-slate-800/90 bg-[#101822] py-1.5 pl-8 pr-3 text-xs text-white placeholder-slate-500 outline-none transition focus:border-slate-600 sm:text-sm"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {chainFilter && (
-            <button
-              type="button"
-              onClick={() => {
-                setChainFilter('')
-                setPage(1)
-              }}
-              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium ${chainMeta(chainFilter).pill}`}
+      {/* By chain */}
+      <section aria-labelledby="by-chain">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-3">
+          <h2 id="by-chain" className="m-0 text-[13px] font-semibold text-dim">
+            By chain
+          </h2>
+          <div className="flex flex-wrap items-center gap-[18px] text-xs">
+            <InfoTip
+              label="Where these numbers come from"
+              title="TVL and 24h volume"
+              align="right"
+              width={380}
+              trigger={
+                <span className="flex items-center gap-1.5 py-1 text-xs text-dim hover:text-ink">
+                  <InfoIcon size={14} />
+                  Where these numbers come from
+                </span>
+              }
             >
-              <span className={`h-1.5 w-1.5 rounded-full ${chainMeta(chainFilter).dot}`} />
-              {chainMeta(chainFilter).short}
-              <X className="h-3 w-3 opacity-80" />
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              setOnlyFavorites((v) => !v)
-              setPage(1)
-            }}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
-              onlyFavorites
-                ? 'border-amber-500/45 bg-amber-500/15 text-amber-200'
-                : 'border-slate-800/90 bg-[#101822] text-slate-300 hover:border-slate-700 hover:text-white'
-            }`}
-          >
-            <Star
-              className={`h-3.5 w-3.5 ${
-                onlyFavorites || favCount > 0 ? 'fill-amber-400 text-amber-400' : 'text-slate-500'
-              }`}
-            />
-            <span>Favorites</span>
-            {favCount > 0 && (
-              <span className="font-mono text-[11px] text-amber-300">{favCount}</span>
-            )}
-          </button>
-
-          <div className="relative">
-            <select
-              aria-label="Filter by provider"
-              value={issuerFilter}
-              onChange={(e) => {
-                setIssuerFilter(e.target.value)
-                setPage(1)
-              }}
-              className="h-8 appearance-none rounded-lg border border-slate-800/90 bg-[#101822] pl-2.5 pr-7 text-xs font-medium text-slate-200 outline-none transition hover:border-slate-700 focus:border-slate-600"
-            >
-              {PROVIDERS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <span>
+                <span className="font-medium text-ink">TVL</span> is pool liquidity in USD, as reported by DEX Screener for
+                every pool we track.
+              </span>
+              <span>
+                <span className="font-medium text-ink">24h volume</span> is DEX Screener’s rolling 24-hour USD volume for
+                those pools. On chain cards each pool counts once.
+              </span>
+            </InfoTip>
+            <Link to="/compare" className="flex items-center gap-1.5 font-medium text-ink hover:text-white">
+              <CompareIcon />
+              Compare chains
+            </Link>
+            <Link to="/chains" className="font-medium text-ink hover:text-white">
+              All chains →
+            </Link>
           </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setOnlyLiquid((v) => !v)
-              setPage(1)
-            }}
-            className={`h-8 rounded-lg border px-2.5 text-xs font-medium transition ${
-              onlyLiquid
-                ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
-                : 'border-slate-800/90 bg-[#101822] text-slate-400 hover:border-slate-700 hover:text-slate-200'
-            }`}
-          >
-            Liquid Only
-          </button>
+        </div>
+        <div className="no-scrollbar -mx-4 flex gap-2.5 overflow-x-auto px-4 sm:mx-0 sm:grid sm:grid-cols-[repeat(auto-fill,minmax(180px,1fr))] sm:gap-3 sm:overflow-visible sm:px-0">
+          {facts.chains.map((c) => {
+            const m = chain(c.id)
+            return (
+              <Link
+                key={c.id}
+                to="/chains/$slug"
+                params={{ slug: c.id }}
+                aria-label={`${m.name}: open the chain page`}
+                className="block w-[168px] shrink-0 rounded-xl border border-line bg-surface px-3.5 py-3 hover:border-strong sm:w-auto"
+              >
+                <span className="flex items-center gap-2 text-[13px] font-medium">
+                  <ChainDot id={c.id} size={9} />
+                  {m.short}
+                  <ArrowUpRightIcon className="ml-auto text-muted" />
+                </span>
+                <span className="mt-1 flex items-baseline gap-1.5">
+                  <span className="num text-xl font-semibold tracking-[-0.01em]">{formatUsd(c.tvl)}</span>
+                  <span className="num text-xs text-muted">{pct(c.tvl, facts.tvl)}</span>
+                </span>
+                <span className="mt-2 flex items-center gap-2 text-[11px] text-muted">
+                  <span className="w-6">TVL</span>
+                  <Meter value={c.tvl} max={maxChainTvl} color={m.color} className="flex-1" />
+                </span>
+                <span className="mt-[5px] flex items-center gap-2 text-[11px] text-muted">
+                  <span className="w-6">Vol</span>
+                  <Meter value={c.vol} max={maxChainVol} color={m.color} opacity={0.45} className="flex-1" />
+                </span>
+                <span className="num mt-2 flex justify-between gap-2 text-xs text-dim">
+                  <span>{formatUsd(c.vol)} 24h vol</span>
+                  <span className="text-muted">{formatNumber(c.pools, 0)} pools</span>
+                </span>
+              </Link>
+            )
+          })}
         </div>
       </section>
 
-      {/* Empty Favorites Helper */}
-      {emptyFavoritesList ? (
-        <section className="rounded-2xl border border-dashed border-slate-800 bg-[#101822]/60 p-8 text-center">
-          <Star className="mx-auto h-6 w-6 text-amber-400/80" />
-          <h2 className="mt-2.5 text-sm font-semibold text-white">No favorites yet</h2>
-          <p className="mx-auto mt-1 max-w-sm text-xs text-slate-400">
-            Star stocks to compare every chain using each chain’s deepest single provider.
-          </p>
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={() => setFavorites(['AAPL', 'NVDA', 'TSLA', 'SPY', 'NKE'])}
-              className="rounded-lg border border-amber-500/35 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
-            >
-              Load Sample (AAPL, NVDA, TSLA, SPY, NKE)
-            </button>
-            <button
-              type="button"
-              onClick={() => setOnlyFavorites(false)}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white"
-            >
-              Browse All
-            </button>
-          </div>
-        </section>
-      ) : (
-        <>
-          {/* Clean Desktop Table */}
-          <section className="hidden overflow-hidden rounded-2xl border border-slate-800/80 bg-[#101822] md:block">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left">
-                <thead>
-                  <tr className="border-b border-slate-800/80 bg-[#0d141c] text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                    <th className="w-9 pl-3 pr-1 py-2.5 text-center" aria-label="Favorite">
-                      <Star className="mx-auto h-3.5 w-3.5 text-slate-600" />
-                    </th>
-                    <th className="px-3 py-2.5">
-                      <SortButton
-                        label="Stock"
-                        active={sort === 'ticker'}
-                        onClick={() => toggleSort('ticker')}
-                      />
-                    </th>
-                    <th className="px-3 py-2.5 text-right">Price</th>
-                    <th className="px-3 py-2.5">
-                      <SortButton
-                        label={chainFilter || issuerFilter ? 'Matching Venue' : 'Best Venue'}
-                        active={sort === 'tvl'}
-                        onClick={() => toggleSort('tvl')}
-                      />
-                    </th>
-                    <th className="px-3 py-2.5">Other Venues</th>
-                    <th className="px-4 py-2.5 text-right">
-                      <SortButton
-                        label="24h Vol"
-                        active={sort === 'volume'}
-                        onClick={() => toggleSort('volume')}
-                      />
-                    </th>
-                    {onlyFavorites && <th className="px-4 py-2.5 text-right">Best Chain</th>}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/50 text-sm">
-                  {stocks.items.map((item) => (
-                    <DesktopStockRow
-                      key={item.ticker}
-                      item={item}
-                      chainFilter={chainFilter}
-                      issuerFilter={issuerFilter}
-                      starred={isFavorite(item.ticker)}
-                      onToggleStar={() => toggleFavorite(item.ticker)}
-                      recommendation={verdict?.perStock[item.ticker]}
-                    />
-                  ))}
-                  {stocks.items.length === 0 && (
-                    <tr>
-                      <td
-                        colSpan={onlyFavorites ? 7 : 6}
-                        className="px-4 py-10 text-center text-xs text-slate-400"
-                      >
-                        No tokenized stocks match your filter.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          {/* Clean Mobile Card List */}
-          <section className="space-y-2 md:hidden">
-            {stocks.items.map((item) => (
-              <MobileStockCard
-                key={item.ticker}
-                item={item}
-                chainFilter={chainFilter}
-                issuerFilter={issuerFilter}
-                starred={isFavorite(item.ticker)}
-                onToggleStar={() => toggleFavorite(item.ticker)}
-                recommendation={verdict?.perStock[item.ticker]}
-              />
-            ))}
-            {stocks.items.length === 0 && (
-              <div className="rounded-2xl border border-slate-800/80 bg-[#101822] p-8 text-center text-xs text-slate-400">
-                No tokenized stocks match your filter.
-              </div>
-            )}
-          </section>
-        </>
-      )}
-
-      {/* Pagination */}
-      {!onlyFavorites && stocks.total > stocks.limit && (
-        <div className="flex items-center justify-between pt-1">
-          <button
-            type="button"
-            disabled={page <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="rounded-lg border border-slate-800 bg-[#101822] px-3.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-700 disabled:opacity-40"
-          >
-            Previous
-          </button>
-          <span className="font-mono text-xs text-slate-500">
-            Page {page} / {Math.ceil(stocks.total / stocks.limit)}
-          </span>
-          <button
-            type="button"
-            disabled={page * stocks.limit >= stocks.total}
-            onClick={() => setPage((p) => p + 1)}
-            className="rounded-lg border border-slate-800 bg-[#101822] px-3.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-700 disabled:opacity-40"
-          >
-            Next
-          </button>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function ChainFilterCard({
-  chain,
-  active,
-  dimmed,
-  onToggle,
-}: {
-  chain: ChainSummary
-  active: boolean
-  dimmed: boolean
-  onToggle: () => void
-}) {
-  const m = chainMeta(chain.id)
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={onToggle}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          onToggle()
-        }
-      }}
-      className={`group cursor-pointer rounded-xl border px-3 py-2.5 transition ${
-        active
-          ? 'border-emerald-500/50 bg-emerald-500/[0.08]'
-          : 'border-slate-800/80 bg-[#101822] hover:border-slate-700'
-      } ${dimmed ? 'opacity-60 hover:opacity-100' : ''}`}
-    >
-      <div className="flex items-center justify-between gap-1">
-        <div className="flex items-center gap-1.5">
-          <span className={`h-2 w-2 rounded-full ${m.dot}`} />
-          <span className="text-xs font-semibold text-white">{m.short}</span>
-        </div>
-        <Link
-          to="/chains/$slug"
-          params={{ slug: chain.id }}
-          onClick={(e) => e.stopPropagation()}
-          title={`Open ${m.name} overview`}
-          className="rounded p-0.5 text-slate-600 transition hover:bg-slate-800 hover:text-slate-200"
-        >
-          <ArrowUpRight className="h-3.5 w-3.5" />
-        </Link>
-      </div>
-
-      <div className="mt-1.5 font-mono text-sm font-bold tabular-nums text-white sm:text-base">
-        {formatUsd(chain.all_tvl_usd)}
-      </div>
-      <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] tabular-nums text-slate-500">
-        <span>{formatUsd(chain.all_volume_24h_usd)} vol</span>
-        <span>{chain.unique_pairs}p</span>
-      </div>
-    </div>
-  )
-}
-
-function pickScopedVenues(
-  item: StockListItem,
-  chainFilter: string,
-  issuerFilter: string,
-): { primary: ProviderChainVenue | null; others: ProviderChainVenue[] } {
-  const matching = item.venues.filter(
-    (v) =>
-      (!chainFilter || v.chain_id === chainFilter) &&
-      (!issuerFilter || v.issuer_id === issuerFilter),
-  )
-  const list = matching.length > 0 ? matching : item.venues
-  return {
-    primary: list[0] ?? null,
-    others: list.slice(1),
-  }
-}
-
-function RecommendationPill({ rec }: { rec: StockVenueRecommendation }) {
-  if (!rec.winnerChainId) {
-    return <span className="text-[11px] text-slate-500">{rec.reason}</span>
-  }
-  const m = chainMeta(rec.winnerChainId)
-  return (
-    <div className="text-right">
-      <span
-        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${m.pill}`}
-      >
-        {m.short} · {rec.winnerProviderName}
-      </span>
-      <div className="mt-0.5 text-[10px] text-slate-400">{rec.reason}</div>
-    </div>
-  )
-}
-
-function DesktopStockRow({
-  item,
-  chainFilter,
-  issuerFilter,
-  starred,
-  onToggleStar,
-  recommendation,
-}: {
-  item: StockListItem
-  chainFilter: string
-  issuerFilter: string
-  starred: boolean
-  onToggleStar: () => void
-  recommendation?: StockVenueRecommendation
-}) {
-  const { primary, others } = pickScopedVenues(item, chainFilter, issuerFilter)
-  const primaryMeta = primary ? chainMeta(primary.chain_id) : null
-  const activeOthers = others.filter((v) => v.all_tvl_usd > 0)
-  const catalogOthersCount = others.length - activeOthers.length
-
-  const displayVol =
-    chainFilter || issuerFilter
-      ? (primary?.all_volume_24h_usd ?? 0)
-      : item.total_all_volume_24h_usd
-  const displayPools =
-    chainFilter || issuerFilter
-      ? (primary?.observed_pool_count ?? 0)
-      : item.total_observed_pools
-
-  return (
-    <tr className="group transition hover:bg-slate-800/30">
-      <td className="pl-3 pr-1 py-2.5 text-center">
-        <button
-          type="button"
-          onClick={onToggleStar}
-          aria-label={
-            starred ? `Remove ${item.ticker} from favorites` : `Add ${item.ticker} to favorites`
-          }
-          className="rounded-lg p-1 text-slate-600 transition hover:bg-slate-800 hover:text-amber-300"
-        >
-          <Star className={`h-3.5 w-3.5 ${starred ? 'fill-amber-400 text-amber-400' : ''}`} />
-        </button>
-      </td>
-
-      <td className="px-3 py-2.5">
-        <Link
-          to="/stocks/$ticker"
-          params={{ ticker: item.ticker }}
-          className="flex items-center gap-2.5"
-        >
-          <StockAvatar ticker={item.ticker} logoUrl={item.logo_url} size="sm" />
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="font-mono text-sm font-semibold text-white group-hover:text-emerald-300">
-                {item.ticker}
-              </span>
-              {item.instrument_type === 'ETF' && (
-                <span className="rounded bg-slate-800 px-1 py-0.5 text-[10px] font-medium text-slate-400">
-                  ETF
-                </span>
-              )}
-            </div>
-            <div className="max-w-[200px] truncate text-xs text-slate-400">{item.name}</div>
-          </div>
-        </Link>
-      </td>
-
-      <td className="px-3 py-2.5 text-right font-mono text-xs tabular-nums text-slate-300">
-        {formatPrice(item.reference_price_usd)}
-      </td>
-
-      {/* Best Single (Provider x Chain) Venue */}
-      <td className="px-3 py-2.5">
-        {primary && primaryMeta ? (
-          <Link to="/stocks/$ticker" params={{ ticker: item.ticker }} className="block">
-            <div className="flex items-center gap-1.5">
-              <span className={`h-2 w-2 shrink-0 rounded-full ${primaryMeta.dot}`} />
-              <span className="text-xs font-semibold text-white">
-                {shortProviderName(primary.issuer_id, primary.issuer_name)}
-              </span>
-              <span className={`text-[11px] ${primaryMeta.text}`}>{primaryMeta.short}</span>
-              <span className="ml-1 font-mono text-xs font-bold tabular-nums text-white">
-                {primary.all_tvl_usd > 0 ? formatUsd(primary.all_tvl_usd) : 'Catalog'}
-              </span>
-            </div>
-            {primary.provider_chain_share !== null && primary.provider_chain_share < 0.99 && (
-              <div className="mt-0.5 pl-3.5 font-mono text-[10px] text-amber-300/85">
-                {(primary.provider_chain_share * 100).toFixed(0)}% of {shortProviderName(primary.issuer_id)}
-              </div>
-            )}
+      {/* By issuer */}
+      <section aria-labelledby="by-issuer">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-3">
+          <h2 id="by-issuer" className="m-0 text-[13px] font-semibold text-dim">
+            By issuer <span className="font-normal text-muted">· TVL bars split by chain</span>
+          </h2>
+          <Link to="/issuers" className="text-xs font-medium text-ink hover:text-white">
+            All issuers →
           </Link>
-        ) : (
-          <span className="text-slate-600">—</span>
-        )}
-      </td>
-
-      {/* Other Non-Blended Venues */}
-      <td className="px-3 py-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {activeOthers.slice(0, 2).map((v) => {
-            const vm = chainMeta(v.chain_id)
+        </div>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))]">
+          {issuerCards.map(({ id, meta, t }) => {
+            const hasPools = (t?.tvl ?? 0) > 0
+            const chainsHere = hasPools
+              ? Object.entries(t!.byChain)
+                  .filter(([, v]) => v.tvl > 0)
+                  .sort((a, b) => b[1].tvl - a[1].tvl)
+                  .map(([c]) => c)
+              : meta.chains
             return (
-              <span
-                key={`${v.issuer_id}-${v.chain_id}`}
-                title={`${v.issuer_name} (${v.token_symbol}) on ${v.chain_name}: ${formatUsd(v.all_tvl_usd)} TVL`}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-800/80 bg-[#0b1117] px-1.5 py-0.5 font-mono text-[11px] text-slate-300"
+              <Link
+                key={id}
+                to="/issuers/$id"
+                params={{ id }}
+                className="block rounded-[10px] border border-line bg-surface px-3 py-2.5 hover:border-strong"
               >
-                <span className={`h-1.5 w-1.5 rounded-full ${vm.dot}`} />
-                <span className="font-sans text-slate-400">
-                  {shortProviderName(v.issuer_id)}·{vm.short}
+                <span className="flex items-baseline justify-between gap-2">
+                  <span className="text-[13px] font-semibold">{issuerName(id, meta.name)}</span>
+                  <span className="num text-sm font-semibold">{hasPools ? formatUsd(t!.tvl) : '—'}</span>
                 </span>
-                <span className="font-semibold text-slate-200">{formatUsd(v.all_tvl_usd)}</span>
-              </span>
+                <span className="mt-2 block">
+                  <SegmentStrip
+                    scale={maxIssuerTvl}
+                    segments={chainsHere.map((c) => ({ id: c, value: t?.byChain[c]?.tvl ?? 0 }))}
+                  />
+                </span>
+                <span className="num mt-2 flex items-center justify-between gap-1.5 text-xs text-muted">
+                  <span>
+                    {hasPools
+                      ? plural(t!.liveStocks, 'stock')
+                      : `${formatNumber(meta.deployments, 0)} tokens · no pools${id === 'dinari' ? ', KYC' : ''}`}
+                  </span>
+                  <span className="flex items-center gap-[3px]">
+                    {chainsHere.map((c) => (
+                      <span key={c} title={chain(c).short}>
+                        <ChainDot id={c} />
+                      </span>
+                    ))}
+                  </span>
+                </span>
+              </Link>
             )
           })}
-          {activeOthers.length > 2 && (
-            <span className="font-mono text-[11px] text-slate-500">
-              +{activeOthers.length - 2}
-            </span>
-          )}
-          {activeOthers.length === 0 && catalogOthersCount > 0 && (
-            <span className="text-[11px] text-slate-500">+{catalogOthersCount} catalog</span>
-          )}
-          {others.length === 0 && <span className="text-[11px] text-slate-600">—</span>}
         </div>
-      </td>
+      </section>
 
-      <td className="px-4 py-2.5 text-right font-mono text-xs tabular-nums">
-        <div className="text-slate-200">{displayVol > 0 ? formatUsd(displayVol) : '—'}</div>
-        <div className="text-[10px] text-slate-500">
-          {displayPools > 0 ? `${displayPools}p` : 'No pools'}
+      {/* Stocks */}
+      <section aria-labelledby="stocks-heading" className="relative mt-1.5 rounded-xl border border-line bg-surface">
+        <h2 id="stocks-heading" className="sr-only">
+          Stocks
+        </h2>
+        <div className="flex flex-col gap-3 border-b border-row px-4 py-4 sm:px-5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Segmented
+              label="Show"
+              value={tab}
+              onChange={(v) => setSearch({ tab: v === 'watch' ? 'watch' : undefined })}
+              options={[
+                { value: 'all', label: 'All stocks' },
+                { value: 'watch', label: `Watchlist · ${favCount}` },
+              ]}
+            />
+            <label className="flex h-9 min-w-0 flex-[1_1_220px] items-center gap-2 rounded-lg border border-edge bg-canvas px-2.5 text-muted focus-within:border-strong">
+              <SearchIcon size={14} />
+              <span className="sr-only">Filter stocks</span>
+              <input
+                type="text"
+                value={q}
+                onChange={(e) => {
+                  setQ(e.target.value)
+                  setSearch({ q: e.target.value.trim() || undefined })
+                }}
+                placeholder="Filter by ticker, name or token"
+                className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-muted"
+              />
+            </label>
+            <Switch on={hideSmall} onChange={(v) => { setHideSmall(v); setShown(PAGE) }}>
+              Hide venues under $50k
+            </Switch>
+            <Segmented
+              label="Sort"
+              prefix="Sort"
+              size="sm"
+              value={sort}
+              onChange={(v) => setSearch({ sort: v === 'tvl' ? undefined : v })}
+              options={[
+                { value: 'tvl', label: 'TVL' },
+                { value: 'vol', label: '24h volume' },
+                { value: 'spread', label: 'Spread' },
+              ]}
+            />
+          </div>
+
+          <div className="grid grid-cols-[56px_minmax(0,1fr)] items-center gap-y-2.5 sm:grid-cols-[64px_minmax(0,1fr)]">
+            <span className="text-xs font-medium text-muted">Chain</span>
+            <div className="flex flex-wrap gap-1.5">
+              {chainIds.map((c) => {
+                const on = selC.includes(c)
+                const m = chain(c)
+                const count = countWith((x) => x === c, okI)
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setSearch({ chain: toggleIn(selC, c) })}
+                    className="inline-flex h-[30px] items-center gap-[7px] rounded-full border px-[11px] text-[13px] font-medium"
+                    style={{
+                      background: on ? m.tint : 'transparent',
+                      borderColor: on ? m.tintLine : '#232A35',
+                      color: on ? m.light : '#C9D1DB',
+                      opacity: count === 0 && !on ? 0.45 : 1,
+                    }}
+                  >
+                    <ChainDot id={c} />
+                    {m.short}
+                    <span className="num text-xs" style={{ color: on ? m.light : '#7D8796' }}>
+                      {count}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+            <span className="text-xs font-medium text-muted">Issuer</span>
+            <div className="flex flex-wrap gap-1.5">
+              {issuerIds.map((i) => {
+                const on = selI.includes(i)
+                const count = countWith(okC, (x) => x === i)
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setSearch({ issuer: toggleIn(selI, i) })}
+                    className={`inline-flex h-[30px] items-center gap-[7px] rounded-full border px-[11px] text-[13px] font-medium ${
+                      on ? 'border-[#6B7585] bg-chip text-white' : 'border-edge bg-transparent text-mono'
+                    }`}
+                    style={{ opacity: count === 0 && !on ? 0.45 : 1 }}
+                  >
+                    {issuerName(i)}
+                    <span className={`num text-xs ${on ? 'text-mono' : 'text-muted'}`}>{count}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-dim">
+            <span aria-live="polite">{summary}</span>
+            {filtered && (
+              <button
+                type="button"
+                onClick={() => setSearch({ chain: undefined, issuer: undefined })}
+                className="border-0 bg-transparent p-0 text-[13px] font-medium text-ink"
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
         </div>
-      </td>
 
-      {recommendation && (
-        <td className="px-4 py-2.5 text-right">
-          <RecommendationPill rec={recommendation} />
-        </td>
-      )}
-    </tr>
-  )
-}
+        <StockTable
+          rows={rows.slice(0, shown)}
+          chainIds={chainIds}
+          selectedChains={selC}
+          filtered={filtered}
+          sort={sort}
+          onSort={(k) => setSearch({ sort: k === 'tvl' ? undefined : k })}
+          isStarred={isFavorite}
+          onToggleStar={toggleFavorite}
+          empty={empty}
+        />
+      </section>
 
-function MobileStockCard({
-  item,
-  chainFilter,
-  issuerFilter,
-  starred,
-  onToggleStar,
-  recommendation,
-}: {
-  item: StockListItem
-  chainFilter: string
-  issuerFilter: string
-  starred: boolean
-  onToggleStar: () => void
-  recommendation?: StockVenueRecommendation
-}) {
-  const { primary, others } = pickScopedVenues(item, chainFilter, issuerFilter)
-  const pm = primary ? chainMeta(primary.chain_id) : null
-
-  return (
-    <div className="rounded-xl border border-slate-800/80 bg-[#101822] p-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 text-[13px] text-muted">
+        <span className="num">
+          Showing {Math.min(shown, rows.length)} of {formatNumber(rows.length, 0)}{' '}
+          {filtered || tab === 'watch' || needle ? 'matching stocks' : 'stocks with pools'}
+        </span>
+        {shown < rows.length && (
           <button
             type="button"
-            onClick={onToggleStar}
-            aria-label={
-              starred ? `Remove ${item.ticker} from favorites` : `Add ${item.ticker} to favorites`
-            }
-            className="rounded p-1 text-slate-600 hover:text-amber-300"
+            onClick={() => setShown((s) => s + PAGE)}
+            className="h-9 rounded-lg border border-strong bg-surface px-4 text-[13px] font-medium text-ink hover:border-focus"
           >
-            <Star className={`h-4 w-4 ${starred ? 'fill-amber-400 text-amber-400' : ''}`} />
+            Load {Math.min(PAGE, rows.length - shown)} more
           </button>
-
-          <Link
-            to="/stocks/$ticker"
-            params={{ ticker: item.ticker }}
-            className="flex min-w-0 items-center gap-2"
-          >
-            <StockAvatar ticker={item.ticker} logoUrl={item.logo_url} size="sm" />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="font-mono text-sm font-semibold text-white">{item.ticker}</span>
-                {item.reference_price_usd && (
-                  <span className="font-mono text-xs text-slate-400">
-                    {formatPrice(item.reference_price_usd)}
-                  </span>
-                )}
-              </div>
-              <div className="truncate text-xs text-slate-400">{item.name}</div>
-            </div>
-          </Link>
-        </div>
-
-        <Link
-          to="/stocks/$ticker"
-          params={{ ticker: item.ticker }}
-          className="text-right font-mono tabular-nums"
-        >
-          <div className="text-sm font-semibold text-white">
-            {primary && primary.all_tvl_usd > 0 ? formatUsd(primary.all_tvl_usd) : '—'}
-          </div>
-          <div className="text-[11px] text-slate-500">
-            {primary && pm
-              ? `${shortProviderName(primary.issuer_id)} · ${pm.short}`
-              : 'No venue'}
-          </div>
-        </Link>
-      </div>
-
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex flex-wrap gap-1">
-          {others
-            .filter((v) => v.all_tvl_usd > 0)
-            .slice(0, 2)
-            .map((v) => {
-              const vm = chainMeta(v.chain_id)
-              return (
-                <span
-                  key={`${v.issuer_id}-${v.chain_id}`}
-                  className="inline-flex items-center gap-1 rounded bg-[#0b1117] px-1.5 py-0.5 font-mono text-[10px] text-slate-300"
-                >
-                  <span className={`h-1.5 w-1.5 rounded-full ${vm.dot}`} />
-                  {shortProviderName(v.issuer_id)}·{vm.short} {formatUsd(v.all_tvl_usd)}
-                </span>
-              )
-            })}
-        </div>
-
-        {recommendation && recommendation.winnerChainId ? (
-          <span className={`font-semibold ${chainMeta(recommendation.winnerChainId).text}`}>
-            {chainMeta(recommendation.winnerChainId).short} · {recommendation.reason}
-          </span>
-        ) : (
-          <span className="font-mono text-slate-500">{item.total_observed_pools}p</span>
         )}
       </div>
+
+      <section aria-labelledby="faq" className="mt-4 border-t border-row pt-6">
+        <h2 id="faq" className="m-0 text-base font-semibold">
+          Tokenized stocks in numbers
+        </h2>
+        <dl className="mt-3 grid gap-x-10 gap-y-4 md:grid-cols-2">
+          {facts.faq.map((f) => (
+            <div key={f.q}>
+              <dt className="text-sm font-medium text-ink">{f.q}</dt>
+              <dd className="m-0 mt-1 text-[13px] leading-relaxed text-dim">{f.a}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-4 text-xs text-muted">
+          Updated {new Date(data.generatedAt).toUTCString().replace(' GMT', ' UTC')}. Method:{' '}
+          <Link to="/methodology" className="text-dim underline-offset-2 hover:text-ink hover:underline">
+            how StockChain counts liquidity
+          </Link>
+          .
+        </p>
+      </section>
     </div>
   )
 }
 
-function SortButton({
-  label,
-  active,
-  onClick,
-}: {
-  label: string
-  active: boolean
-  onClick: () => void
-}) {
+function HeaderStat({ label, value }: { label: string; value: string }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`inline-flex items-center gap-1 transition ${
-        active ? 'text-white' : 'text-slate-400 hover:text-slate-200'
-      }`}
-    >
-      {label}
-      <ArrowUpDown className="h-3 w-3" />
-    </button>
+    <div>
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className="num m-0 mt-0.5 text-xl font-semibold tracking-[-0.01em]">{value}</dd>
+    </div>
   )
 }

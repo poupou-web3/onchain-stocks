@@ -111,7 +111,7 @@ jobs:
             --allow-unauthenticated \
             --cpu=1 --memory=256Mi --cpu-boost \
             --concurrency=80 --min-instances=0 --max-instances=2 --timeout=30s \
-            --set-env-vars="SERVICE_MODE=api,SITE_URL=${SITE_URL},TRUST_PROXY=true,ENABLE_BACKGROUND_SYNC=false,SKIP_MIGRATIONS=true,DB_MAX_CONNECTIONS=3,ERPC_BASE_URL=none,LOG_FORMAT=json,RUST_LOG=${LOG_LEVEL},PUBSUB_TOPIC=${PUBSUB_TOPIC},SWAP_FEE_BPS=1,SWAP_FEE_RECIPIENT=${TREASURY_ADDRESS},X402_MODE=enforced,X402_PAY_TO=${TREASURY_ADDRESS}" \
+            --set-env-vars="SERVICE_MODE=api,SITE_URL=${SITE_URL},TRUST_PROXY=true,ENABLE_BACKGROUND_SYNC=false,SKIP_MIGRATIONS=true,DB_MAX_CONNECTIONS=5,ERPC_BASE_URL=none,LOG_FORMAT=json,RUST_LOG=${LOG_LEVEL},PUBSUB_TOPIC=${PUBSUB_TOPIC},SWAP_FEE_BPS=1,SWAP_FEE_RECIPIENT=${TREASURY_ADDRESS},X402_MODE=enforced,X402_PAY_TO=${TREASURY_ADDRESS}" \
             --set-secrets="DATABASE_URL=supabase-database-url-session:latest,ORIGIN_SHARED_SECRET=origin-shared-secret:latest"
 
           gcloud run deploy stockchain-trade \

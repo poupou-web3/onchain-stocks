@@ -163,9 +163,13 @@ async function proxyToBackend(request: Request, env: WorkerEnv): Promise<Respons
       method: request.method,
       headers,
       body,
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(25_000),
     })
+
+    if (upstream.status >= 300 && upstream.status < 400) {
+      return Response.json({ error: 'Unexpected upstream redirect' }, { status: 502 })
+    }
 
     const outHeaders = new Headers()
     for (const key of PROXY_RES_HEADERS) {
@@ -193,7 +197,8 @@ async function proxyToBackend(request: Request, env: WorkerEnv): Promise<Respons
       status: upstream.status,
       headers: outHeaders,
     })
-  } catch {
+  } catch (err) {
+    console.error('[stockchain-worker] proxy error', pathname, err)
     return Response.json({ error: 'API unavailable' }, { status: 502 })
   }
 }

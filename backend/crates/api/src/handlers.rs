@@ -56,7 +56,7 @@ pub async fn liveness() -> StatusCode {
 }
 
 async fn database_ready(pool: &sqlx::PgPool) -> bool {
-    tokio::time::timeout(Duration::from_secs(2), sqlx::query("SELECT 1").execute(pool))
+    tokio::time::timeout(Duration::from_secs(5), sqlx::query("SELECT 1").execute(pool))
         .await
         .is_ok_and(|result| result.is_ok())
 }

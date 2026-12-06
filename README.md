@@ -1,5 +1,7 @@
 # Stocks 0nchain
 
+**Live app:** [https://stocks.0nchain.dev/](https://stocks.0nchain.dev/)
+
 Cross-chain explorer and non-custodial swap router for **tokenized stocks**, built with a non-blended **`Issuer × Chain`** liquidity model so venues across different issuers and chains are never falsely merged.
 
 ## Data Sources & Indexing

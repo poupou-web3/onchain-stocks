@@ -6,7 +6,17 @@ import { formatFeePips, formatMultiplier, formatPct, formatPrice, formatUsd } fr
 import { buildSeoHead } from '~/lib/seo'
 import { chainMeta, DividendChip, PairCategoryBadge, shortProviderName } from '~/components/chips/Badges'
 
-const CHAIN_SLUGS = ['base', 'robinhood', 'solana', 'ethereum', 'bsc'] as const
+const CHAIN_SLUGS = [
+  'base',
+  'robinhood',
+  'solana',
+  'ethereum',
+  'bsc',
+  'xlayer',
+  'ink',
+  'hyperevm',
+  'ton',
+] as const
 const PAGE_STEP = 50
 
 export const Route = createFileRoute('/chains/$slug')({
@@ -328,7 +338,10 @@ function ChainDetailPage() {
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 text-sky-300 hover:underline"
                       >
-                        Open <ExternalLink className="h-3 w-3" />
+                        {p.pair_url.includes('geckoterminal.com')
+                          ? 'GeckoTerminal'
+                          : 'DEX Screener'}{' '}
+                        <ExternalLink className="h-3 w-3" />
                       </a>
                     </td>
                   </tr>

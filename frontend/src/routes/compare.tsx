@@ -16,7 +16,17 @@ import {
 } from '~/components/chips/Badges'
 import { WatchlistVerdictCard } from '~/components/explorer/WatchlistVerdictCard'
 
-const COMPARE_CHAINS = ['base', 'robinhood', 'solana', 'ethereum', 'bsc'] as const
+const COMPARE_CHAINS = [
+  'base',
+  'robinhood',
+  'solana',
+  'ethereum',
+  'bsc',
+  'xlayer',
+  'ink',
+  'hyperevm',
+  'ton',
+] as const
 const BASKET_LIMIT = 25
 const DEFAULT_TICKERS = ['AAPL', 'NVDA', 'META', 'TSLA', 'NKE']
 
@@ -41,9 +51,9 @@ export const Route = createFileRoute('/compare')({
   },
   head: () =>
     buildSeoHead({
-      title: 'Compare Stock Baskets Across 5 Chains',
+      title: 'Compare Stock Baskets Across 9 Chains',
       description:
-        'Compare multi-stock baskets across Base, Robinhood Chain, Solana, Ethereum, and BNB Chain: non-blended single-provider TVL, 24h DEX volume, weakest-link liquidity bottleneck, and dividend mechanics.',
+        'Compare multi-stock baskets across Base, Robinhood Chain, Solana, Ethereum, BNB Chain, X Layer, Ink, HyperEVM, and TON: non-blended single-provider TVL, 24h DEX volume, weakest-link liquidity bottleneck, and dividend mechanics.',
       path: '/compare',
     }),
   component: ComparePage,
@@ -110,7 +120,7 @@ function ComparePage() {
             Compare Basket
           </h1>
           <span className="text-xs text-slate-500">
-            Non-blended single-provider liquidity &amp; weakest pool across 5 chains
+            Non-blended single-provider liquidity &amp; weakest pool across 9 chains
           </span>
         </div>
       </div>
@@ -229,7 +239,7 @@ function ComparePage() {
         )}
       </section>
 
-      {/* Single Unified 5-Chain Scoreboard (replaces duplicate 5+5 chain card grids) */}
+      {/* Single Unified 9-Chain Scoreboard */}
       {verdict && (
         <WatchlistVerdictCard
           verdict={verdict}

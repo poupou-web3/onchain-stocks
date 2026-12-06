@@ -2,14 +2,18 @@ use crate::persistence::update_onchain_state;
 use alloy_primitives::Address;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use rpc::{fetch_pool_fees, fetch_token_states, ErpcClient, PoolFeeQuery, SolanaRpcClient};
+use rpc::{
+    fetch_erc4626_multipliers, fetch_pool_fees, fetch_token_states, ErpcClient, PoolFeeQuery,
+    SolanaRpcClient,
+};
 use sqlx::{PgPool, Row};
 use std::collections::HashMap;
 use std::str::FromStr;
 use tracing::{info, warn};
 
-/// Enriches active EVM deployments (Coinbase, Robinhood, plus active-pool xStocks & Ondo on Eth/BSC/RH)
-/// with live totalSupply() + ERC-8056 uiMultiplier() via eRPC + Multicall3,
+/// Enriches active EVM deployments (Coinbase, Robinhood, plus active-pool xStocks & Ondo across
+/// Ethereum, BSC, X Layer, Ink, HyperEVM, and Robinhood) with live totalSupply(), ERC-8056
+/// uiMultiplier(), and ERC-4626 wrapper convertToAssets() multipliers via eRPC + Multicall3,
 /// and enriches active Solana deployments with live SPL/Token-2022 supply + ScaledUiAmount multiplier.
 pub async fn enrich_onchain_states(
     pool: &PgPool,
@@ -21,7 +25,7 @@ pub async fn enrich_onchain_states(
     // 1. EVM deployments via eRPC + Multicall3
     let evm_rows = sqlx::query(
         r#"
-        SELECT td.id, td.contract_address, td.decimals, c.evm_chain_id
+        SELECT td.id, td.contract_address, td.wrapper_address, td.decimals, c.evm_chain_id
         FROM token_deployments td
         JOIN chains c ON c.id = td.chain_id
         WHERE c.is_active = true
@@ -36,25 +40,56 @@ pub async fn enrich_onchain_states(
     .fetch_all(pool)
     .await?;
 
-    let mut by_chain: HashMap<u64, Vec<(i64, Address, u8)>> = HashMap::new();
+    let mut by_chain: HashMap<u64, Vec<(i64, Address, Option<Address>, u8)>> = HashMap::new();
     for row in evm_rows {
         let id: i64 = row.get("id");
         let addr_str: String = row.get("contract_address");
+        let wrapper_addr = row
+            .get::<Option<String>, _>("wrapper_address")
+            .and_then(|s| Address::from_str(s.trim()).ok());
         let decimals: i16 = row.get("decimals");
         let evm_chain_id: i64 = row.get("evm_chain_id");
         if let Ok(addr) = Address::from_str(&addr_str) {
             by_chain
                 .entry(evm_chain_id as u64)
                 .or_default()
-                .push((id, addr, decimals as u8));
+                .push((id, addr, wrapper_addr, decimals as u8));
         }
     }
 
     for (chain_id, entries) in by_chain {
-        let query_tokens: Vec<(Address, u8)> = entries.iter().map(|(_, a, d)| (*a, *d)).collect();
+        let query_tokens: Vec<(Address, u8)> = entries.iter().map(|(_, a, _, d)| (*a, *d)).collect();
         match fetch_token_states(rpc, chain_id, &query_tokens).await {
-            Ok(states) => {
-                for ((dep_id, _, _), st) in entries.iter().zip(states.iter()) {
+            Ok(mut states) => {
+                // For EVM rebasing/wrapped tokens without ERC-8056 uiMultiplier() (e.g. xStocks),
+                // read live ERC-4626 wrapper convertToAssets(10^decimals) when wrapper_address exists.
+                let mut wrapper_indices = Vec::new();
+                let mut wrapper_queries = Vec::new();
+                for (idx, ((_, _, wrapper_opt, dec), st)) in entries.iter().zip(states.iter()).enumerate() {
+                    if st.ui_multiplier.is_none() {
+                        if let Some(w_addr) = wrapper_opt {
+                            wrapper_indices.push(idx);
+                            wrapper_queries.push((*w_addr, *dec));
+                        }
+                    }
+                }
+                if !wrapper_queries.is_empty() {
+                    match fetch_erc4626_multipliers(rpc, chain_id, &wrapper_queries).await {
+                        Ok(mults) => {
+                            for (idx, mult_opt) in wrapper_indices.into_iter().zip(mults.into_iter()) {
+                                if let Some((mult, mult_raw)) = mult_opt {
+                                    states[idx].ui_multiplier = Some(mult);
+                                    states[idx].ui_multiplier_raw = Some(mult_raw);
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            warn!(chain_id, %err, "Failed to read ERC-4626 wrapper multipliers");
+                        }
+                    }
+                }
+
+                for ((dep_id, _, _, _), st) in entries.iter().zip(states.iter()) {
                     let eff_dt = st
                         .effective_at
                         .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0));

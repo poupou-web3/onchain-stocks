@@ -94,6 +94,45 @@ projects:
             backoffMaxDelay: 2s
             backoffFactor: 2
             jitter: 100ms
+      - architecture: evm
+        evm:
+          chainId: 196
+        alias: xlayer
+        failsafe:
+          timeout:
+            duration: 15s
+          retry:
+            maxAttempts: 3
+            delay: 250ms
+            backoffMaxDelay: 2s
+            backoffFactor: 2
+            jitter: 100ms
+      - architecture: evm
+        evm:
+          chainId: 57073
+        alias: ink
+        failsafe:
+          timeout:
+            duration: 15s
+          retry:
+            maxAttempts: 3
+            delay: 250ms
+            backoffMaxDelay: 2s
+            backoffFactor: 2
+            jitter: 100ms
+      - architecture: evm
+        evm:
+          chainId: 999
+        alias: hyperevm
+        failsafe:
+          timeout:
+            duration: 15s
+          retry:
+            maxAttempts: 3
+            delay: 250ms
+            backoffMaxDelay: 2s
+            backoffFactor: 2
+            jitter: 100ms
 EOF
 
 if [ -n "${ALCHEMY_API_KEY:-}" ] || [ -n "${DRPC_API_KEY:-}" ]; then
@@ -148,6 +187,30 @@ if [ -n "${BSC_CUSTOM_RPC_URL:-}" ]; then
         endpoint: ${BSC_CUSTOM_RPC_URL}
         evm:
           chainId: 56
+EOF
+fi
+if [ -n "${XLAYER_CUSTOM_RPC_URL:-}" ]; then
+  cat <<EOF >> "$CONFIG_TMP"
+      - id: xlayer-custom
+        endpoint: ${XLAYER_CUSTOM_RPC_URL}
+        evm:
+          chainId: 196
+EOF
+fi
+if [ -n "${INK_CUSTOM_RPC_URL:-}" ]; then
+  cat <<EOF >> "$CONFIG_TMP"
+      - id: ink-custom
+        endpoint: ${INK_CUSTOM_RPC_URL}
+        evm:
+          chainId: 57073
+EOF
+fi
+if [ -n "${HYPEREVM_CUSTOM_RPC_URL:-}" ]; then
+  cat <<EOF >> "$CONFIG_TMP"
+      - id: hyperevm-custom
+        endpoint: ${HYPEREVM_CUSTOM_RPC_URL}
+        evm:
+          chainId: 999
 EOF
 fi
 
@@ -215,6 +278,44 @@ cat <<EOF >> "$CONFIG_TMP"
         endpoint: https://1rpc.io/bnb
         evm:
           chainId: 56
+
+      # X Layer / OKX Chain (196)
+      - id: xlayer-official-public
+        endpoint: https://rpc.xlayer.tech
+        evm:
+          chainId: 196
+      - id: xlayer-drpc-public
+        endpoint: https://xlayer.drpc.org
+        evm:
+          chainId: 196
+      - id: xlayer-okx-public
+        endpoint: https://xlayerrpc.okx.com
+        evm:
+          chainId: 196
+
+      # Ink / Kraken L2 (57073)
+      - id: ink-official-gel
+        endpoint: https://rpc-gel.inkonchain.com
+        evm:
+          chainId: 57073
+      - id: ink-official-qnd
+        endpoint: https://rpc-qnd.inkonchain.com
+        evm:
+          chainId: 57073
+      - id: ink-drpc-public
+        endpoint: https://ink.drpc.org
+        evm:
+          chainId: 57073
+
+      # HyperEVM / Hyperliquid (999)
+      - id: hyperevm-official-public
+        endpoint: https://rpc.hyperliquid.xyz/evm
+        evm:
+          chainId: 999
+      - id: hyperevm-drpc-public
+        endpoint: https://hyperliquid.drpc.org
+        evm:
+          chainId: 999
 EOF
 
 # The host directory is private. The unprivileged container user reads only the mounted file.

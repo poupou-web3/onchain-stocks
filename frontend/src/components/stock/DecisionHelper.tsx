@@ -301,7 +301,10 @@ export function DecisionHelper({
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-xs font-medium text-sky-300 hover:underline"
               >
-                Deepest pool <ExternalLink className="h-3 w-3" />
+                {top.best_pool_url.includes('geckoterminal.com')
+                  ? 'Deepest pool (GeckoTerminal)'
+                  : 'Deepest pool'}{' '}
+                <ExternalLink className="h-3 w-3" />
               </a>
             )}
           </div>

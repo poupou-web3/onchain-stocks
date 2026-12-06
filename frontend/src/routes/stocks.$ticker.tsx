@@ -407,7 +407,9 @@ function StockDetailPage() {
                   const explorerUrl =
                     dep.chain_id === 'solana'
                       ? `${dep.chain_explorer_base_url}/token/${dep.contract_address}`
-                      : `${dep.chain_explorer_base_url}/address/${dep.contract_address}`
+                      : dep.chain_id === 'ton'
+                        ? `${dep.chain_explorer_base_url}/${dep.contract_address}`
+                        : `${dep.chain_explorer_base_url}/address/${dep.contract_address}`
 
                   return (
                     <div key={dep.id} className="py-2.5 first:pt-2.5 last:pb-0">

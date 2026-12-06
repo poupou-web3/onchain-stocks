@@ -32,6 +32,9 @@ sol! {
 
     // Dinari DShare
     function balancePerShare() external view returns (uint128);
+
+    // ERC-4626 wrapper (xStocks wrapperAddressV2, e.g., wSPYx, wTSLAx)
+    function convertToAssets(uint256 shares) external view returns (uint256);
 }
 
 #[derive(Debug, Clone)]
@@ -189,6 +192,82 @@ pub async fn fetch_token_states(
     }
 
     Ok(out)
+}
+
+/// Batch-reads ERC-4626 `convertToAssets(10^decimals)` via Multicall3 to obtain live reinvested-dividend
+/// share multipliers for wrapped tokens such as xStocks `wrapperAddressV2` (`wSPYx`, `wTSLAx`, etc.).
+pub async fn fetch_erc4626_multipliers(
+    client: &ErpcClient,
+    chain_id: u64,
+    wrappers: &[(Address, u8)],
+) -> Result<Vec<Option<(f64, String)>>> {
+    let mut out = Vec::with_capacity(wrappers.len());
+
+    for chunk in wrappers.chunks(60) {
+        let mut calls = Vec::with_capacity(chunk.len());
+        for &(addr, decimals) in chunk {
+            let one_unit = U256::from(10u64).pow(U256::from(decimals));
+            calls.push(Call3 {
+                target: addr,
+                allowFailure: true,
+                callData: convertToAssetsCall { shares: one_unit }.abi_encode().into(),
+            });
+        }
+
+        let results = execute_multicall3(client, chain_id, calls).await?;
+        for (i, &(_, decimals)) in chunk.iter().enumerate() {
+            let mult = results.get(i).and_then(|r| {
+                if !r.success || r.returnData.is_empty() {
+                    return None;
+                }
+                let val = convertToAssetsCall::abi_decode_returns(&r.returnData).ok()?;
+                if val.is_zero() {
+                    return None;
+                }
+                let f = u256_to_f64(val, decimals);
+                (f > 0.0 && f.is_finite()).then(|| (f, val.to_string()))
+            });
+            out.push(mult);
+        }
+    }
+
+    Ok(out)
+}
+
+/// Batch-reads `totalSupply()` via Multicall3 and returns only addresses with strictly positive supply.
+/// Useful for quickly pre-filtering large EVM token catalogs (e.g., 1,520 xStocks ERC-4626 wrappers on X Layer)
+/// before querying rate-limited upstream DEX APIs.
+pub async fn fetch_nonzero_supply_addresses(
+    client: &ErpcClient,
+    chain_id: u64,
+    addresses: &[Address],
+) -> Result<Vec<Address>> {
+    let mut nonzero = Vec::new();
+    let supply_data: Bytes = totalSupplyCall {}.abi_encode().into();
+
+    for chunk in addresses.chunks(100) {
+        let calls: Vec<Call3> = chunk
+            .iter()
+            .map(|&target| Call3 {
+                target,
+                allowFailure: true,
+                callData: supply_data.clone(),
+            })
+            .collect();
+
+        let results = execute_multicall3(client, chain_id, calls).await?;
+        for (&addr, res) in chunk.iter().zip(results.iter()) {
+            if res.success && !res.returnData.is_empty() {
+                if let Ok(val) = totalSupplyCall::abi_decode_returns(&res.returnData) {
+                    if !val.is_zero() {
+                        nonzero.push(addr);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(nonzero)
 }
 
 #[cfg(test)]

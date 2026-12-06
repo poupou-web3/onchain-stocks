@@ -44,7 +44,15 @@ export function TrendChart({ snapshots }: { snapshots: MarketSnapshotPoint[] }) 
                 ? '#818cf8'
                 : latest.chain_id === 'bsc'
                   ? '#fbbf24'
-                  : '#10b981'
+                  : latest.chain_id === 'xlayer'
+                    ? '#22d3ee'
+                    : latest.chain_id === 'ink'
+                      ? '#e879f9'
+                      : latest.chain_id === 'hyperevm'
+                        ? '#2dd4bf'
+                        : latest.chain_id === 'ton'
+                          ? '#60a5fa'
+                          : '#10b981'
 
         return (
           <div key={key} className="rounded-xl border border-slate-800/80 bg-[#0b1117] p-3">

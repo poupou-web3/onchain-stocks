@@ -2,7 +2,17 @@ import type { ProviderChainVenue } from '~/lib/types'
 import { formatUsd } from '~/lib/format'
 import { chainMeta, shortProviderName } from '~/components/chips/Badges'
 
-const CHAIN_ORDER = ['base', 'robinhood', 'solana', 'ethereum', 'bsc']
+const CHAIN_ORDER = [
+  'base',
+  'robinhood',
+  'solana',
+  'ethereum',
+  'bsc',
+  'xlayer',
+  'ink',
+  'hyperevm',
+  'ton',
+]
 
 export function ProviderChainMatrix({
   venues,

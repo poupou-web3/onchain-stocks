@@ -7,7 +7,17 @@ export const Route = createFileRoute('/sitemap.xml')({
     handlers: {
       GET: async () => {
         const site = getSiteUrl()
-        let chains: string[] = ['base', 'robinhood', 'solana', 'ethereum', 'bsc']
+        let chains: string[] = [
+          'base',
+          'robinhood',
+          'solana',
+          'ethereum',
+          'bsc',
+          'xlayer',
+          'ink',
+          'hyperevm',
+          'ton',
+        ]
         let tickers: Array<{ ticker: string; updated_at: string }> = []
         try {
           const data = await fetchSitemapData()

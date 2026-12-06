@@ -14,6 +14,12 @@ pub const UNISWAP_V4_STATE_VIEW_ETHEREUM: Address =
     address!("0x7ffe42c4a5deea5b0fec41c94c136cf115597227");
 pub const UNISWAP_V4_STATE_VIEW_BSC: Address =
     address!("0xd13dd3d6e93f276fafc9db9e6bb47c1180aee0c4");
+pub const UNISWAP_V4_STATE_VIEW_XLAYER: Address =
+    address!("0x76fd297e2d437cd7f76d50f01afe6160f86e9990");
+pub const UNISWAP_V4_STATE_VIEW_INK: Address =
+    address!("0x76fd297e2d437cd7f76d50f01afe6160f86e9990");
+pub const UNISWAP_V4_STATE_VIEW_HYPEREVM: Address =
+    address!("0x1656326235cb9e34cb58cade53ae30789ab32a1a");
 
 const V4_DYNAMIC_FEE_FLAG: u32 = 0x800000;
 
@@ -71,17 +77,23 @@ pub fn state_view_for_chain(chain_id: u64) -> Option<Address> {
         4663 => Some(UNISWAP_V4_STATE_VIEW_ROBINHOOD),
         1 => Some(UNISWAP_V4_STATE_VIEW_ETHEREUM),
         56 => Some(UNISWAP_V4_STATE_VIEW_BSC),
+        196 => Some(UNISWAP_V4_STATE_VIEW_XLAYER),
+        57073 => Some(UNISWAP_V4_STATE_VIEW_INK),
+        999 => Some(UNISWAP_V4_STATE_VIEW_HYPEREVM),
         _ => None,
     }
 }
 
 fn position_manager_for_chain(chain_id: u64) -> Option<Address> {
-    // https://developers.uniswap.org/docs/protocols/v4/deployments
+    // https://developers.uniswap.org/deployments.json
     match chain_id {
         8453 => Some(address!("0x7c5f5a4bbd8fd63184577525326123b519429bdc")),
         4663 => Some(address!("0x58daec3116aae6d93017baaea7749052e8a04fa7")),
         1 => Some(address!("0xbd216513d74c8cf14cf4747e6aaa6420ff64ee9e")),
         56 => Some(address!("0x7a4a5c919ae2541aed11041a1aeee68f1287f95b")),
+        196 => Some(address!("0xcf1eafc6928dc385a342e7c6491d371d2871458b")),
+        57073 => Some(address!("0x1b35d13a2e2528f192637f14b05f0dc0e7deb566")),
+        999 => Some(address!("0x0d7ab5b3db668128aff6f70c4ebc71d7d4da9bf9")),
         _ => None,
     }
 }

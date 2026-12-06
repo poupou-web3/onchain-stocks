@@ -58,6 +58,15 @@ jobs:
         with:
           project_id: ${{ secrets.GCP_PROJECT_ID }}
 
+      - name: Mask GCP project number
+        env:
+          WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+        run: |
+          project_num="$(printf '%s' "${WIF_PROVIDER}" | sed -nE 's#^projects/([0-9]+)/.*#\1#p')"
+          if [ -n "${project_num}" ]; then
+            echo "::add-mask::${project_num}"
+          fi
+
       - name: Configure Docker for Artifact Registry
         run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
 

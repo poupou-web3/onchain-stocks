@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import {
   ArrowLeftRight,
   BookOpen,
+  Bot,
   GitCompareArrows,
   Layers,
   Search,
@@ -78,6 +79,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       label: 'Issuers',
       icon: BookOpen,
       active: pathname.startsWith('/issuers'),
+    },
+    {
+      key: 'agents',
+      to: '/agents' as const,
+      params: undefined,
+      label: 'Agents',
+      icon: Bot,
+      active: pathname.startsWith('/agents'),
     },
   ]
 
@@ -156,7 +165,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         aria-label="Mobile navigation"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-800/80 bg-[#0d141c]/95 backdrop-blur-lg pb-safe md:hidden"
       >
-        <div className="grid grid-cols-5">
+        <div className="grid grid-cols-6">
           {navItems.map((item) => {
             const Icon = item.icon
             return (

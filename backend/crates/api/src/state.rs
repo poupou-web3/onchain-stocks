@@ -1,3 +1,5 @@
+use crate::hedera_ledger::HederaLedgerClient;
+use crate::x402::{RateLimiter, X402Service};
 use indexer::SyncOrchestrator;
 use rpc::{ErpcClient, SolanaRpcClient, SwapFeeConfig, UniswapTradingApiClient};
 use sqlx::PgPool;
@@ -16,4 +18,8 @@ pub struct AppState {
     pub sync_lock: Arc<Mutex<()>>,
     pub admin_token: Option<String>,
     pub rpc_health: Arc<Mutex<Option<(Instant, serde_json::Value)>>>,
+    pub site_url: String,
+    pub x402: X402Service,
+    pub hedera_ledger: HederaLedgerClient,
+    pub rate_limiter: RateLimiter,
 }

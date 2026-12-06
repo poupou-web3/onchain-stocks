@@ -18,6 +18,15 @@ impl ApiError {
     pub fn new(err: anyhow::Error, status: StatusCode) -> Self {
         Self(err, status)
     }
+
+    pub fn message_for_agent(&self) -> String {
+        if self.1.is_server_error() {
+            tracing::error!(error = %self.0, status = %self.1, "API request failed");
+            "Internal server error".to_string()
+        } else {
+            self.0.to_string()
+        }
+    }
 }
 
 impl IntoResponse for ApiError {

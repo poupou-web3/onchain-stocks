@@ -30,6 +30,8 @@ export const Route = createFileRoute('/sitemap.xml')({
 
         const urls: string[] = [
           `<url><loc>${site}/</loc><changefreq>hourly</changefreq><priority>1.0</priority></url>`,
+          `<url><loc>${site}/trade</loc><changefreq>hourly</changefreq><priority>0.95</priority></url>`,
+          `<url><loc>${site}/agents</loc><changefreq>daily</changefreq><priority>0.9</priority></url>`,
           `<url><loc>${site}/compare</loc><changefreq>daily</changefreq><priority>0.8</priority></url>`,
           `<url><loc>${site}/issuers</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
           ...chains.map(

@@ -10,37 +10,86 @@ const serveStatic = staticMiddleware({
 const apiBase = (process.env.API_INTERNAL_URL || process.env.VITE_API_URL || 'http://127.0.0.1:8080')
   .replace(/\/$/, '')
 
+const PROXY_REQ_HEADERS = [
+  'accept',
+  'content-type',
+  'payment-signature',
+  'x-payment',
+  'x-api-key',
+  'mcp-session-id',
+  'mcp-protocol-version',
+  'x-forwarded-for',
+]
+
+const PROXY_RES_HEADERS = [
+  'content-type',
+  'payment-required',
+  'payment-response',
+  'x-payment-response',
+  'x-x402-bypass',
+  'mcp-session-id',
+  'mcp-protocol-version',
+  'cache-control',
+]
+
+function isBackendPath(pathname) {
+  return (
+    pathname.startsWith('/api/v1/') ||
+    pathname === '/mcp' ||
+    pathname === '/openapi.json' ||
+    pathname === '/.well-known/x402.json' ||
+    pathname === '/.well-known/agent-card.json'
+  )
+}
+
 await serve({
   fetch: app.fetch,
   middleware: [
     async (request, next) => {
       const { pathname, search } = new URL(request.url)
-      if (pathname.startsWith('/api/v1/')) {
+      if (isBackendPath(pathname)) {
         if (pathname.startsWith('/api/v1/admin/')) {
           return new Response(null, { status: 404 })
         }
-        const isUniswapPost =
-          pathname.startsWith('/api/v1/uniswap/') && request.method === 'POST'
-        if (request.method !== 'GET' && request.method !== 'HEAD' && !isUniswapPost) {
-          return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } })
+        const isAllowedPost =
+          request.method === 'POST' &&
+          (pathname.startsWith('/api/v1/uniswap/') ||
+            pathname.startsWith('/api/v1/agent/') ||
+            pathname === '/mcp')
+        const isAllowedDelete = request.method === 'DELETE' && pathname === '/mcp'
+        if (
+          request.method !== 'GET' &&
+          request.method !== 'HEAD' &&
+          !isAllowedPost &&
+          !isAllowedDelete
+        ) {
+          return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD, POST' } })
         }
         try {
           const headers = { Accept: 'application/json' }
-          let body = undefined
-          if (isUniswapPost) {
-            headers['Content-Type'] = 'application/json'
-            body = await request.text()
+          for (const key of PROXY_REQ_HEADERS) {
+            const val = request.headers.get(key)
+            if (val) headers[key] = val
           }
+          const body = isAllowedPost ? await request.text() : undefined
           const upstream = await fetch(`${apiBase}${pathname}${search}`, {
             method: request.method,
             headers,
             body,
             redirect: 'error',
-            signal: AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]),
+            signal: AbortSignal.any([request.signal, AbortSignal.timeout(20_000)]),
           })
+          const outHeaders = new Headers()
+          for (const key of PROXY_RES_HEADERS) {
+            const val = upstream.headers.get(key)
+            if (val) outHeaders.set(key, val)
+          }
+          if (!outHeaders.has('content-type')) {
+            outHeaders.set('content-type', 'application/json')
+          }
           return new Response(upstream.body, {
             status: upstream.status,
-            headers: { 'Content-Type': upstream.headers.get('Content-Type') || 'application/json' },
+            headers: outHeaders,
           })
         } catch {
           return Response.json({ error: 'API unavailable' }, { status: 502 })

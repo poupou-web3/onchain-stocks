@@ -88,7 +88,7 @@ export const Route = createFileRoute('/llms.txt')({
         lines.push(
           '## Pages',
           '',
-          `- [Explorer](${site}/): every tokenized stock with liquidity, filterable by chain and issuer, with venue spread and TVL by chain.`,
+          `- [Explorer](${site}/): every tokenized stock with liquidity, filterable by chain and issuer, with prices, 24h volume and TVL by chain.`,
           `- [Stock pages](${site}/stocks/TSLA): one per stock, e.g. TSLA. Reference price, price history, venues ranked for a trade size, pools, dividends, issuer rules and contract addresses.`,
           `- [Trade](${site}/trade): pick a stock and a venue; EVM swaps sign through the official Uniswap contracts, Solana trades open in Jupiter.`,
           `- [Chains](${site}/chains): share of liquidity and volume by chain, each chain’s issuers and stocks, and how to trade there.`,

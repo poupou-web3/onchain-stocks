@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { chain } from '~/lib/chains'
 import { issuerName } from '~/lib/issuers'
 import { formatPrice, formatUsd } from '~/lib/format'
-import { tvlByChain, venueSpread, type MarketStock, type MarketVenue } from '~/lib/market'
+import { tvlByChain, type MarketStock, type MarketVenue } from '~/lib/market'
 import { StockAvatar } from '~/components/chips/Badges'
 import {
   ChainBars,
@@ -10,10 +10,9 @@ import {
   ChainSlotDots,
   InfoTip,
   StarIcon,
-  WarnIcon,
 } from '~/components/ui/primitives'
 
-export type SortKey = 'tvl' | 'vol' | 'spread'
+export type SortKey = 'tvl' | 'vol'
 
 export interface StockRow {
   stock: MarketStock
@@ -21,7 +20,6 @@ export interface StockRow {
   match: MarketVenue[]
   tvlInFilter: number
   byChain: Record<string, number>
-  spread: ReturnType<typeof venueSpread>
 }
 
 export function buildRow(
@@ -34,7 +32,6 @@ export function buildRow(
     match,
     tvlInFilter: match.reduce((a, v) => a + v.tvl, 0),
     byChain: tvlByChain(stock),
-    spread: venueSpread(stock),
   }
 }
 
@@ -43,7 +40,6 @@ const COLS = (
     <col style={{ width: 44 }} />
     <col style={{ width: 230 }} />
     <col style={{ width: 92 }} />
-    <col style={{ width: 112 }} />
     <col />
     <col style={{ width: 132 }} />
     <col style={{ width: 118 }} />
@@ -90,7 +86,7 @@ export function StockTable({
     <>
       {/* Desktop and tablet: one row per stock */}
       <div className="scroll-x hidden md:block">
-        <table className="w-full min-w-[1180px] table-fixed border-collapse text-left">
+        <table className="w-full min-w-[1040px] table-fixed border-collapse text-left">
           {COLS}
           <thead>
             <tr className="text-xs font-medium text-muted">
@@ -99,9 +95,6 @@ export function StockTable({
               </th>
               <th scope="col" className="px-2 py-3 font-medium">Stock</th>
               <th scope="col" className="px-2 py-3 text-right font-medium">Price</th>
-              <th scope="col" className="px-2 py-3 font-medium">
-                {head('spread', 'Venue spread', 'left', 'Highest minus lowest price across venues with at least $50k liquidity')}
-              </th>
               <th scope="col" className="px-2 py-3 font-medium">
                 {filtered ? 'Where to trade · matching venues' : 'Where to trade · deepest venues'}
               </th>
@@ -154,35 +147,6 @@ export function StockTable({
         {empty && <li className="px-2 py-8 text-center text-muted">{empty}</li>}
       </ul>
     </>
-  )
-}
-
-function SpreadCell({ spread }: { spread: StockRow['spread'] }) {
-  if (spread.outlier) {
-    return (
-      <span
-        title="One venue reports a price far from the others. It is left out of the spread until the feed is checked."
-        className="inline-flex items-center gap-[5px] rounded-md border border-warn-line bg-warn-bg px-[7px] py-0.5 text-xs font-medium text-warn"
-      >
-        <WarnIcon size={12} />
-        Price outlier
-      </span>
-    )
-  }
-  if (spread.bps === null) {
-    return (
-      <span className="text-[13px] text-muted" title="Needs at least two venues with $50k liquidity">
-        —
-      </span>
-    )
-  }
-  return (
-    <span className="flex items-center gap-2">
-      <span className="num w-[54px] text-[13px]">{Math.round(spread.bps)} bps</span>
-      <span className="block h-1 w-9 overflow-hidden rounded-sm bg-chip" aria-hidden="true">
-        <span className="block h-1 bg-dim" style={{ width: `${Math.min(100, (spread.bps / 200) * 100)}%` }} />
-      </span>
-    </span>
   )
 }
 
@@ -253,9 +217,6 @@ function DesktopRow({
       </td>
       <td className="num px-2 py-3 text-right text-sm font-medium">{formatPrice(stock.price)}</td>
       <td className="px-2 py-3">
-        <SpreadCell spread={row.spread} />
-      </td>
-      <td className="px-2 py-3">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {match.slice(0, 2).map((v, i) => (
             <VenuePill key={`${v.issuer}-${v.chain}-${v.symbol}`} v={v} first={i === 0} />
@@ -305,13 +266,7 @@ function MobileCard({ row, chainIds }: { row: StockRow; chainIds: string[] }) {
           </span>
           <span className="text-right">
             <span className="num block text-[15px] font-semibold">{formatPrice(stock.price)}</span>
-            <span className={`num block text-xs ${row.spread.outlier ? 'text-warn' : 'text-muted'}`}>
-              {row.spread.outlier
-                ? 'Price outlier'
-                : row.spread.bps !== null
-                  ? `${Math.round(row.spread.bps)} bps spread`
-                  : 'One liquid venue'}
-            </span>
+            <span className="num block text-xs text-muted">{formatUsd(stock.tvl)} TVL</span>
           </span>
         </div>
         <div className="mt-2.5 flex items-end gap-3">

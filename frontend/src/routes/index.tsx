@@ -56,7 +56,7 @@ export const Route = createFileRoute('/')({
   validateSearch: (s: Record<string, unknown>): ExplorerSearch => ({
     chain: splitList(s.chain),
     issuer: splitList(s.issuer),
-    sort: s.sort === 'vol' || s.sort === 'spread' ? s.sort : undefined,
+    sort: s.sort === 'vol' ? 'vol' : undefined,
     q: typeof s.q === 'string' && s.q.trim() ? s.q.trim().slice(0, 64) : undefined,
     tab: s.tab === 'watch' ? 'watch' : undefined,
   }),
@@ -85,7 +85,7 @@ export const Route = createFileRoute('/')({
               creator: { '@type': 'Organization', name: 'StockChain' },
               isAccessibleForFree: true,
               dateModified: index!.generatedAt,
-              variableMeasured: ['TVL (USD)', '24h volume (USD)', 'Pool count', 'Venue price (USD)', 'Venue spread (bps)'],
+              variableMeasured: ['TVL (USD)', '24h volume (USD)', 'Pool count', 'Venue price (USD)'],
               spatialCoverage: d.chains.map((c) => c.name).join(', '),
             },
             {
@@ -224,7 +224,7 @@ function ExplorerPage() {
     let out = base.map((s) => buildRow(s, (v) => sizeOk(v) && okC(v.chain) && okI(v.issuer)))
     if (filtered) out = out.filter((r) => r.match.length > 0)
     const key = (r: (typeof out)[number]) =>
-      sort === 'vol' ? r.stock.vol : sort === 'spread' ? (r.spread.outlier || r.spread.bps === null ? -1 : r.spread.bps) : filtered ? r.tvlInFilter : r.stock.tvl
+      sort === 'vol' ? r.stock.vol : filtered ? r.tvlInFilter : r.stock.tvl
     return out.sort((a, b) => key(b) - key(a))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, hideSmall, search.chain, search.issuer, sort])
@@ -442,7 +442,6 @@ function ExplorerPage() {
               options={[
                 { value: 'tvl', label: 'TVL' },
                 { value: 'vol', label: '24h volume' },
-                { value: 'spread', label: 'Spread' },
               ]}
             />
           </div>

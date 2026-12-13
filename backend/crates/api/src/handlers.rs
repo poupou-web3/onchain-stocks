@@ -38,8 +38,17 @@ impl IntoResponse for ApiError {
         } else {
             self.0.to_string()
         };
+        let code = self
+            .1
+            .canonical_reason()
+            .unwrap_or("ERROR")
+            .to_ascii_uppercase()
+            .replace(' ', "_");
         let body = serde_json::json!({
-            "error": error
+            "error": error,
+            "code": code,
+            "message": error,
+            "status": self.1.as_u16()
         });
         (self.1, Json(body)).into_response()
     }
@@ -256,10 +265,21 @@ pub async fn get_stocks(
         offset: i64::try_from(start).unwrap_or(i64::MAX),
     }).await?;
 
+    let total_pages = if total <= 0 {
+        0
+    } else {
+        (total as usize).div_ceil(limit)
+    };
+    let has_more = page < total_pages;
+    let next_page = has_more.then_some(page + 1);
+
     Ok(Json(serde_json::json!({
         "total": total,
         "page": page,
         "limit": limit,
+        "total_pages": total_pages,
+        "has_more": has_more,
+        "next_page": next_page,
         "items": paged
     })))
 }

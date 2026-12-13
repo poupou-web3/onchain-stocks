@@ -115,7 +115,7 @@ impl X402RouteId {
     pub fn description(&self) -> &'static str {
         match self {
             Self::Screener => {
-                "Bulk structured tokenized-stock screener across all 6 chains & 7 issuers (non-blended Provider x Chain liquidity, multipliers, and spreads)."
+                "Multi-stock structured tokenized-stock screener across all active chains & issuers (non-blended Provider x Chain liquidity, multipliers, and spreads)."
             }
             Self::Dislocations => {
                 "Live cross-chain NAV-vs-DEX price dislocation scanner ranking discounts and premiums across all 6 chains & 7 issuers."

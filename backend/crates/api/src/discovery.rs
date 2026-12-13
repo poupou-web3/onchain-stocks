@@ -205,7 +205,16 @@ pub fn build_openapi_spec(site_url: &str, x402_mode: &str) -> Value {
             "get": {
                 "operationId": "listStocks",
                 "summary": "Search and filter tokenized stocks across active chains and issuers",
-                "description": "Returns a paginated list of tokenized equities and ETFs with non-blended best-venue liquidity, 24h volume, and reference prices.",
+                "description": "Returns a paginated list of tokenized equities and ETFs with non-blended best-venue liquidity, 24h volume, and reference prices. Pass the 1-based page and limit query parameters to paginate; follow next_page to fetch subsequent pages and stop when has_more is false or next_page is null.",
+                "x-pagination": {
+                    "style": "page",
+                    "page_param": "page",
+                    "limit_param": "limit",
+                    "next_field": "next_page",
+                    "has_more_field": "has_more",
+                    "total_pages_field": "total_pages",
+                    "stop_condition": "Stop paginating when has_more is false, next_page is null, or page >= total_pages."
+                },
                 "parameters": [
                     {
                         "name": "q",
@@ -232,6 +241,12 @@ pub fn build_openapi_spec(site_url: &str, x402_mode: &str) -> Value {
                         "schema": { "type": "boolean" }
                     },
                     {
+                        "name": "page",
+                        "in": "query",
+                        "description": "1-based page number to fetch; increment using next_page until has_more is false.",
+                        "schema": { "type": "integer", "minimum": 1, "default": 1 }
+                    },
+                    {
                         "name": "limit",
                         "in": "query",
                         "description": "Maximum number of stock records to return per page (1 to 500).",
@@ -248,7 +263,9 @@ pub fn build_openapi_spec(site_url: &str, x402_mode: &str) -> Value {
                         }
                     },
                     "400": json_error_response("Invalid query parameters", "#/components/schemas/ErrorResponse"),
-                    "500": json_error_response("Internal server error", "#/components/schemas/ErrorResponse")
+                    "400": json_error_response("Invalid request parameters", "#/components/schemas/ErrorResponse"),
+                    "500": json_error_response("Internal server error", "#/components/schemas/ErrorResponse"),
+                    "default": json_error_response("Unexpected error", "#/components/schemas/ErrorResponse")
                 }
             }
         }),
@@ -286,7 +303,9 @@ pub fn build_openapi_spec(site_url: &str, x402_mode: &str) -> Value {
                         }
                     },
                     "404": json_error_response("Ticker not found in catalog", "#/components/schemas/ErrorResponse"),
-                    "500": json_error_response("Internal server error", "#/components/schemas/ErrorResponse")
+                    "400": json_error_response("Invalid request parameters", "#/components/schemas/ErrorResponse"),
+                    "500": json_error_response("Internal server error", "#/components/schemas/ErrorResponse"),
+                    "default": json_error_response("Unexpected error", "#/components/schemas/ErrorResponse")
                 }
             }
         }),
@@ -343,7 +362,9 @@ pub fn build_openapi_spec(site_url: &str, x402_mode: &str) -> Value {
                     },
                     "400": json_error_response("Invalid decision parameters", "#/components/schemas/ErrorResponse"),
                     "404": json_error_response("Ticker not found in catalog", "#/components/schemas/ErrorResponse"),
-                    "500": json_error_response("Internal server error", "#/components/schemas/ErrorResponse")
+                    "400": json_error_response("Invalid request parameters", "#/components/schemas/ErrorResponse"),
+                    "500": json_error_response("Internal server error", "#/components/schemas/ErrorResponse"),
+                    "default": json_error_response("Unexpected error", "#/components/schemas/ErrorResponse")
                 }
             }
         }),
@@ -365,7 +386,9 @@ pub fn build_openapi_spec(site_url: &str, x402_mode: &str) -> Value {
                             }
                         }
                     },
-                    "500": json_error_response("Internal server error", "#/components/schemas/ErrorResponse")
+                    "400": json_error_response("Invalid request parameters", "#/components/schemas/ErrorResponse"),
+                    "500": json_error_response("Internal server error", "#/components/schemas/ErrorResponse"),
+                    "default": json_error_response("Unexpected error", "#/components/schemas/ErrorResponse")
                 }
             }
         }),
@@ -406,7 +429,7 @@ pub fn build_openapi_spec(site_url: &str, x402_mode: &str) -> Value {
             X402RouteId::Screener => (
                 "#/components/schemas/ScreenerResponse",
                 None,
-                "Returns bulk structured tokenized-stock screener rows (up to 500 stocks) filterable by chain, issuer, and minimum liquidity.",
+                "Returns structured tokenized-stock screener rows (up to 500 stocks) filterable by chain, issuer, and minimum liquidity.",
                 Some(json!([
                     {
                         "name": "chain",
@@ -439,7 +462,7 @@ pub fn build_openapi_spec(site_url: &str, x402_mode: &str) -> Value {
             X402RouteId::SwapPrepare => (
                 "#/components/schemas/SwapPrepareResponse",
                 Some("#/components/schemas/SwapPrepareRequest"),
-                "Builds unsigned non-custodial Uniswap UniversalRouter v2.1.2 calldata and a 20-minute Permit2 EIP-712 payload for wallet signing. Idempotent and non-custodial (never broadcasts transactions): safe to retry without duplicate execution; if paying via x402, each PAYMENT-SIGNATURE is single-use and replay-protected, so obtain a fresh 402 challenge before retrying after settlement.",
+                "Read-only builder for unsigned non-custodial Uniswap UniversalRouter v2.1.2 calldata and a 20-minute Permit2 EIP-712 payload for wallet signing. This operation is idempotent and repeating the action is safe because it never broadcasts transactions or mutates server state; after an uncertain result, clients may safely retry with the same inputs (obtaining a fresh 402 challenge if a previous x402 payment settled).",
                 None,
                 false,
             ),
@@ -556,10 +579,13 @@ pub fn build_openapi_spec(site_url: &str, x402_mode: &str) -> Value {
             "schemas": {
                 "ErrorResponse": {
                     "type": "object",
-                    "required": ["error"],
+                    "required": ["code", "message", "error"],
                     "properties": {
-                        "error": { "type": "string", "description": "Human-readable error message." },
-                        "code": { "type": "string", "description": "Optional machine-readable error code." }
+                        "code": { "type": "string", "description": "Stable machine-readable error code (e.g. BAD_REQUEST, NOT_FOUND, TOO_MANY_REQUESTS)." },
+                        "message": { "type": "string", "description": "Human-readable error explanation." },
+                        "detail": { "type": "string", "description": "Optional diagnostic details for resolving the error." },
+                        "error": { "type": "string", "description": "Backward-compatible error summary matching message." },
+                        "status": { "type": "integer", "description": "HTTP status code." }
                     }
                 },
                 "PaymentRequirement": {
@@ -602,15 +628,19 @@ pub fn build_openapi_spec(site_url: &str, x402_mode: &str) -> Value {
                 },
                 "StockListResponse": {
                     "type": "object",
-                    "required": ["items", "total", "page", "limit"],
+                    "required": ["items", "total", "page", "limit", "total_pages", "has_more", "next_page"],
                     "properties": {
                         "items": {
                             "type": "array",
+                            "description": "Tokenized stock records for the requested page.",
                             "items": { "$ref": "#/components/schemas/StockSummary" }
                         },
-                        "total": { "type": "integer" },
-                        "page": { "type": "integer" },
-                        "limit": { "type": "integer" }
+                        "total": { "type": "integer", "description": "Total number of matching stocks across all pages." },
+                        "page": { "type": "integer", "description": "Current 1-based page number." },
+                        "limit": { "type": "integer", "description": "Maximum number of items returned per page." },
+                        "total_pages": { "type": "integer", "description": "Total number of available pages; stop when page >= total_pages." },
+                        "has_more": { "type": "boolean", "description": "True when additional pages are available; stop paginating when false." },
+                        "next_page": { "type": ["integer", "null"], "description": "Next 1-based page number to pass to the page query parameter, or null when on the last page." }
                     }
                 },
                 "StockDetailResponse": {

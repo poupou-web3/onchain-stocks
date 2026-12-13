@@ -31,8 +31,8 @@ pub async fn enrich_onchain_states(
         WHERE c.is_active = true
           AND c.evm_chain_id IS NOT NULL
           AND (
-              td.issuer_id IN ('coinbase', 'robinhood', 'sodax')
-              OR (td.issuer_id IN ('xstocks', 'ondo') AND td.observed_pool_count > 0)
+              td.issuer_id IN ('coinbase', 'robinhood', 'sodax', 'binance')
+              OR (td.issuer_id IN ('xstocks', 'ondo', 'reality') AND td.observed_pool_count > 0)
           )
         ORDER BY c.evm_chain_id, td.id
         "#,

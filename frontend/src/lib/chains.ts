@@ -98,6 +98,13 @@ export const CHAINS: Record<string, ChainMeta> = {
     ...EVM_UNISWAP,
     gasUsd: 0.05,
   }),
+  arbitrum: meta('arbitrum', 'Arbitrum One', 'Arbitrum', 'EVM', 'USDC', '#3B82F6', '#93C5FD', '59,130,246', {
+    wallet: 'Any EVM wallet',
+    route: 'Uniswap or Camelot on Arbitrum',
+    swap: 'external',
+    gasUsd: 0.02,
+    defaultPoolFee: 0.003,
+  }),
   hedera: meta('hedera', 'Hedera', 'Hedera', 'EVM', 'USDC', '#CBD5E1', '#E2E8F0', '148,163,184', {
     wallet: 'HashPack',
     route: 'SaucerSwap or SODAX in HashPack',
@@ -142,6 +149,7 @@ export const CHAIN_ORDER = [
   'solana',
   'ethereum',
   'bsc',
+  'arbitrum',
   'hedera',
   'xlayer',
   'ink',

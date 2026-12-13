@@ -1,0 +1,163 @@
+-- Add Arbitrum One (EVM 42161) as active chain #11 and seed Binance (bStocks) + Reality Finance (rTokens).
+
+INSERT INTO chains (
+    id, evm_chain_id, name, short_name, architecture, dexscreener_chain_id,
+    dex_data_source, geckoterminal_network_id,
+    canonical_stablecoin_symbol, canonical_stablecoin_address, canonical_stablecoin_decimals,
+    canonical_stablecoin_addresses,
+    explorer_base_url, docs_url, rpc_public_url,
+    sequencing_summary, bridge_summary, governance_summary, token_standard_summary,
+    is_active, display_order
+) VALUES (
+    'arbitrum',
+    42161,
+    'Arbitrum One',
+    'Arbitrum',
+    'evm',
+    'arbitrum',
+    'dexscreener',
+    'arbitrum',
+    'USDC',
+    '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+    6,
+    ARRAY[
+        '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+        '0xff970a61a04b1ca14834a43f5de4533ebddb5cc8',
+        '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9',
+        '0xda10009cbd5d07dd0cecc66161fc93d7c9000da1'
+    ],
+    'https://arbiscan.io',
+    'https://docs.arbitrum.io/',
+    'https://arb1.arbitrum.io/rpc',
+    'Arbitrum Nitro optimistic rollup settling to Ethereum L1 with ~250ms soft confirmations, BoLD permissionless fraud proofs, and low sub-cent L2 gas fees paid in ETH.',
+    'Native Arbitrum canonical bridge from Ethereum L1 (~7-day challenge window for withdrawals) plus Circle CCTP native USDC and fast third-party bridges.',
+    'Arbitrum DAO (ARB token governance) with Security Council multisig emergency oversight.',
+    'Standard ERC-20 and ERC-8056 (scaled UI multiplier) tokenized equities from Reality Finance (rTokens) and xStocks / Backed.',
+    true,
+    11
+)
+ON CONFLICT (id) DO UPDATE SET
+    evm_chain_id = EXCLUDED.evm_chain_id,
+    name = EXCLUDED.name,
+    short_name = EXCLUDED.short_name,
+    architecture = EXCLUDED.architecture,
+    dexscreener_chain_id = EXCLUDED.dexscreener_chain_id,
+    dex_data_source = EXCLUDED.dex_data_source,
+    geckoterminal_network_id = EXCLUDED.geckoterminal_network_id,
+    canonical_stablecoin_symbol = EXCLUDED.canonical_stablecoin_symbol,
+    canonical_stablecoin_address = EXCLUDED.canonical_stablecoin_address,
+    canonical_stablecoin_decimals = EXCLUDED.canonical_stablecoin_decimals,
+    canonical_stablecoin_addresses = EXCLUDED.canonical_stablecoin_addresses,
+    explorer_base_url = EXCLUDED.explorer_base_url,
+    docs_url = EXCLUDED.docs_url,
+    rpc_public_url = EXCLUDED.rpc_public_url,
+    sequencing_summary = EXCLUDED.sequencing_summary,
+    bridge_summary = EXCLUDED.bridge_summary,
+    governance_summary = EXCLUDED.governance_summary,
+    token_standard_summary = EXCLUDED.token_standard_summary,
+    is_active = true,
+    display_order = EXCLUDED.display_order;
+
+INSERT INTO issuers (
+    id, name, legal_entity, status, termination_notice,
+    dividend_mode, dividend_chip_label, dividend_details, dividend_withholding_note, dividend_fee_note,
+    buying_minting_summary, selling_redemption_summary, primary_access_type,
+    primary_min_usd, creation_fee_bps, redemption_fee_bps, trading_hours_summary,
+    legal_claim_type, custodian, security_agent, share_lending_policy,
+    geographic_restrictions, material_limitations, source_links, display_order
+) VALUES (
+    'binance',
+    'Binance (bStocks)',
+    'BTech Holdings Limited (ADGM FSRA)',
+    'active',
+    NULL,
+    'auto_reinvest_multiplier',
+    'Auto-Reinvest · Multiplier',
+    'Binance bStocks are BEP-20 / BEP-677 tokenized securities on BNB Smart Chain backed 1:1 by custodied US equities and ETFs. Corporate actions such as stock splits and net dividends are reflected automatically via an on-chain multiplier mechanism.',
+    'Net dividend adjustments reflect applicable US dividend withholding rules under BTech Holdings terms.',
+    'Zero conversion fee between eligible Binance spot equities and bStocks; standard PancakeSwap/DEX swap fees apply on-chain.',
+    'Eligible non-US Binance users can acquire bStocks 24/7 on Binance and withdraw BEP-20 tokens to self-custody on BNB Smart Chain; anyone in permitted jurisdictions can swap USDT/stablecoins on PancakeSwap and BSC DEX pools.',
+    'Swap back to USDT on BNB Smart Chain DEX pools (PancakeSwap) or deposit back to Binance for 1:1 redemption/conversion.',
+    'kyc_non_us',
+    NULL,
+    0,
+    0,
+    '24/7 on-chain BSC trading and 24/7 Binance spot liquidity; underlying equity market hours govern reference price discovery.',
+    'Tokenized security certificates issued by BTech Holdings Limited (ADGM-regulated affiliate) backed 1:1 by custodied shares with Proof of Collateral; no shareholder voting rights.',
+    'Regulated third-party brokerage custody (verified via Binance Proof of Collateral)',
+    'BTech Holdings Limited (ADGM FSRA)',
+    'Refer to BTech Holdings prospectus and Proof of Collateral disclosures.',
+    'Excludes US persons and other restricted jurisdictions under Binance / ADGM terms.',
+    'Issued exclusively on BNB Smart Chain (BEP-20). Substantial supply is held on Binance and in wallets alongside deep PancakeSwap USDT pools.',
+    '[
+      {"label": "Binance bStocks Portal", "url": "https://www.binance.com/en/bstocks"},
+      {"label": "BscScan bStocks Tracker", "url": "https://bscscan.com/tokens/label/bstocks"}
+    ]'::jsonb,
+    8
+)
+ON CONFLICT (id) DO UPDATE SET
+    name = EXCLUDED.name,
+    legal_entity = EXCLUDED.legal_entity,
+    dividend_mode = EXCLUDED.dividend_mode,
+    dividend_chip_label = EXCLUDED.dividend_chip_label,
+    dividend_details = EXCLUDED.dividend_details,
+    buying_minting_summary = EXCLUDED.buying_minting_summary,
+    selling_redemption_summary = EXCLUDED.selling_redemption_summary,
+    trading_hours_summary = EXCLUDED.trading_hours_summary,
+    legal_claim_type = EXCLUDED.legal_claim_type,
+    custodian = EXCLUDED.custodian,
+    material_limitations = EXCLUDED.material_limitations,
+    source_links = EXCLUDED.source_links,
+    display_order = EXCLUDED.display_order;
+
+INSERT INTO issuers (
+    id, name, legal_entity, status, termination_notice,
+    dividend_mode, dividend_chip_label, dividend_details, dividend_withholding_note, dividend_fee_note,
+    buying_minting_summary, selling_redemption_summary, primary_access_type,
+    primary_min_usd, creation_fee_bps, redemption_fee_bps, trading_hours_summary,
+    legal_claim_type, custodian, security_agent, share_lending_policy,
+    geographic_restrictions, material_limitations, source_links, display_order
+) VALUES (
+    'reality',
+    'Reality Finance (rTokens)',
+    'Reality Protocol (rTokens)',
+    'active',
+    NULL,
+    'auto_reinvest_multiplier',
+    'ERC-8056 Multiplier · Corporate Actions',
+    'Reality Finance rTokens implement ERC-20 and ERC-8056 on Arbitrum One and Ethereum, using an on-chain UI multiplier and CorporateActionOracle + Distributor contracts to handle stock splits and dividend distributions without breaking AMM pool balances.',
+    'Net dividend distributions reflect applicable US withholding rules.',
+    'Check partner execution venues (e.g. Bitget Wallet X / Arbitrum DEX routes) for quoting spreads and fees.',
+    'Mint or trade rTokens against USDC on Arbitrum One through Reality partner venues and on-chain DEX pools.',
+    'Sell or redeem rTokens back to USDC on Arbitrum One via Reality partner liquidity venues.',
+    'kyc_non_us',
+    NULL,
+    NULL,
+    NULL,
+    '24/5 extended US equity market liquidity via partner market makers; on-chain ERC-20 transfers 24/7.',
+    '1:1 backed tokenized equity tokens custodied via regulated broker partners (Alpaca Securities); no shareholder voting rights.',
+    'Alpaca Securities LLC (via Reality custody framework)',
+    'Reality CorporateActionOracle & Distributor contracts (audited by BlockSec & SlowMist)',
+    'Refer to Reality Finance protocol documentation.',
+    'Excludes US persons and restricted jurisdictions.',
+    'Catalog spans 3,300+ Arbitrum One equities/ETFs, though most trading flows through partner RFQ/orderbook venues (such as Bitget Wallet X) rather than public AMM pools.',
+    '[
+      {"label": "Reality Finance Docs", "url": "https://realityfinance.xyz/"},
+      {"label": "Reality Public Tickers API", "url": "https://api.realityfinance.xyz/api/v1/rwa/assets/tickers?network=ARB"}
+    ]'::jsonb,
+    9
+)
+ON CONFLICT (id) DO UPDATE SET
+    name = EXCLUDED.name,
+    legal_entity = EXCLUDED.legal_entity,
+    dividend_mode = EXCLUDED.dividend_mode,
+    dividend_chip_label = EXCLUDED.dividend_chip_label,
+    dividend_details = EXCLUDED.dividend_details,
+    buying_minting_summary = EXCLUDED.buying_minting_summary,
+    selling_redemption_summary = EXCLUDED.selling_redemption_summary,
+    trading_hours_summary = EXCLUDED.trading_hours_summary,
+    legal_claim_type = EXCLUDED.legal_claim_type,
+    custodian = EXCLUDED.custodian,
+    material_limitations = EXCLUDED.material_limitations,
+    source_links = EXCLUDED.source_links,
+    display_order = EXCLUDED.display_order;

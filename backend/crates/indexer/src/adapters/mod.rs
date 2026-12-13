@@ -1,15 +1,19 @@
 pub mod backpack;
+pub mod binance_bstocks;
 pub mod coinbase;
 pub mod dinari;
 pub mod hedera_sodax;
 pub mod ondo;
+pub mod reality;
 pub mod robinhood;
 pub mod xstocks;
 
 pub use backpack::BackpackSolanaAdapter;
+pub use binance_bstocks::BinanceBStocksAdapter;
 pub use coinbase::CoinbaseBaseAdapter;
 pub use dinari::DinariBaseOnchainAdapter;
 pub use hedera_sodax::HederaSodaxAdapter;
 pub use ondo::OndoGlobalMarketsAdapter;
+pub use reality::RealityFinanceAdapter;
 pub use robinhood::RobinhoodChainAdapter;
 pub use xstocks::XStocksAdapter;

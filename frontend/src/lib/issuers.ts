@@ -1,10 +1,12 @@
 /** Issuer display helpers shared by every page. */
 
-export const ISSUER_ORDER = ['robinhood', 'xstocks', 'ondo', 'backpack', 'coinbase', 'dinari', 'sodax']
+export const ISSUER_ORDER = ['robinhood', 'binance', 'xstocks', 'ondo', 'backpack', 'coinbase', 'reality', 'dinari', 'sodax']
 
 const SHORT: Record<string, string> = {
   coinbase: 'Coinbase',
   robinhood: 'Robinhood',
+  binance: 'Binance',
+  reality: 'Reality',
   dinari: 'Dinari',
   xstocks: 'xStocks',
   ondo: 'Ondo',

@@ -1,6 +1,7 @@
 use crate::adapters::{
-    BackpackSolanaAdapter, CoinbaseBaseAdapter, DinariBaseOnchainAdapter, HederaSodaxAdapter,
-    OndoGlobalMarketsAdapter, RobinhoodChainAdapter, XStocksAdapter,
+    BackpackSolanaAdapter, BinanceBStocksAdapter, CoinbaseBaseAdapter, DinariBaseOnchainAdapter,
+    HederaSodaxAdapter, OndoGlobalMarketsAdapter, RealityFinanceAdapter, RobinhoodChainAdapter,
+    XStocksAdapter,
 };
 use crate::dexscreener::sync_dex_pools;
 use crate::logos::{default_logos_dir, sync_local_logos};
@@ -46,6 +47,8 @@ impl SyncOrchestrator {
             )),
             Box::new(XStocksAdapter::new(self.http.clone())),
             Box::new(OndoGlobalMarketsAdapter::new(self.http.clone())),
+            Box::new(BinanceBStocksAdapter::new(self.http.clone())),
+            Box::new(RealityFinanceAdapter::new(self.http.clone())),
             Box::new(BackpackSolanaAdapter::new(self.http.clone())),
             Box::new(HederaSodaxAdapter::new(self.http.clone())),
         ];

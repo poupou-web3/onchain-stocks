@@ -273,7 +273,10 @@ fn clean_underlying_name(raw: &str) -> String {
     {
         s = rest.trim();
     }
-    if s.len() > 7 && s[s.len() - 7..].eq_ignore_ascii_case(" xstock") {
+    if s.len() > 7
+        && s.is_char_boundary(s.len() - 7)
+        && s[s.len() - 7..].eq_ignore_ascii_case(" xstock")
+    {
         s = s[..s.len() - 7].trim();
     }
     s.to_string()

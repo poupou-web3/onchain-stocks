@@ -70,6 +70,7 @@ impl XStocksAdapter {
             "Solana" => Some(("solana", 8)),
             "Ethereum" => Some(("ethereum", 18)),
             "BinanceSmartChain" | "BSC" => Some(("bsc", 18)),
+            "Arbitrum" => Some(("arbitrum", 18)),
             "Base" => Some(("base", 18)),
             "XLayer" => Some(("xlayer", 18)),
             "Ink" => Some(("ink", 18)),

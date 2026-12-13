@@ -104,56 +104,32 @@ jobs:
             --quiet
           gcloud run jobs execute db-migrate --region="${GCP_REGION}" --wait
 
-      - name: Deploy specialized Cloud Run services
+      - name: Deploy consolidated always-on Cloud Run service
         env:
           IMAGE: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/backend:${{ github.sha }}
           RUNTIME_SA: ${{ secrets.GCP_RUNTIME_SA }}
           PUBSUB_TOPIC: ${{ secrets.GCP_PUBSUB_TOPIC }}
           TREASURY_ADDRESS: ${{ secrets.TREASURY_ADDRESS }}
           LOG_LEVEL: ${{ vars.RUST_LOG_LEVEL || 'info' }}
+          MIN_INSTANCES: ${{ vars.API_MIN_INSTANCES || '1' }}
         run: |
           set -euo pipefail
 
-          for svc in stockchain-api stockchain-trade stockchain-agent; do
-            existing_url="$(gcloud run services describe "${svc}" --region="${GCP_REGION}" --format='value(status.url)' 2>/dev/null || true)"
-            if [ -n "${existing_url}" ]; then
-              echo "::add-mask::${existing_url}"
-            fi
-          done
+          existing_url="$(gcloud run services describe stockchain-api --region="${GCP_REGION}" --format='value(status.url)' 2>/dev/null || true)"
+          if [ -n "${existing_url}" ]; then
+            echo "::add-mask::${existing_url}"
+          fi
 
-          deploy_service() {
-            gcloud run deploy "$@" --quiet 2>&1 | sed -E 's#https://[^[:space:]]+\.run\.app#https://***.run.app#g'
-          }
-
-          deploy_service stockchain-api \
+          gcloud run deploy stockchain-api \
             --image="${IMAGE}" \
             --region="${GCP_REGION}" \
             --service-account="${RUNTIME_SA}" \
             --allow-unauthenticated \
             --cpu=1 --memory=256Mi --cpu-boost \
-            --concurrency=80 --min-instances=0 --max-instances=2 --timeout=30s \
-            --set-env-vars="SERVICE_MODE=api,SITE_URL=${SITE_URL},TRUST_PROXY=true,ENABLE_BACKGROUND_SYNC=false,SKIP_MIGRATIONS=true,DB_MAX_CONNECTIONS=5,ERPC_BASE_URL=none,LOG_FORMAT=json,RUST_LOG=${LOG_LEVEL},PUBSUB_TOPIC=${PUBSUB_TOPIC},SWAP_FEE_BPS=1,SWAP_FEE_RECIPIENT=${TREASURY_ADDRESS},X402_MODE=enforced,X402_PAY_TO=${TREASURY_ADDRESS}" \
-            --set-secrets="DATABASE_URL=supabase-database-url-session:latest,ORIGIN_SHARED_SECRET=origin-shared-secret:latest"
-
-          deploy_service stockchain-trade \
-            --image="${IMAGE}" \
-            --region="${GCP_REGION}" \
-            --service-account="${RUNTIME_SA}" \
-            --allow-unauthenticated \
-            --cpu=1 --memory=256Mi --cpu-boost \
-            --concurrency=40 --min-instances=0 --max-instances=2 --timeout=30s \
-            --set-env-vars="SERVICE_MODE=trade,SITE_URL=${SITE_URL},TRUST_PROXY=true,ENABLE_BACKGROUND_SYNC=false,SKIP_MIGRATIONS=true,DB_MAX_CONNECTIONS=2,ERPC_BASE_URL=none,LOG_FORMAT=json,RUST_LOG=${LOG_LEVEL},PUBSUB_TOPIC=${PUBSUB_TOPIC},SWAP_FEE_BPS=1,SWAP_FEE_RECIPIENT=${TREASURY_ADDRESS}" \
-            --set-secrets="DATABASE_URL=supabase-database-url-session:latest,ORIGIN_SHARED_SECRET=origin-shared-secret:latest,TURNSTILE_SECRET_KEY=turnstile-secret-key:latest,UNISWAP_API_KEY=uniswap-api-key:latest"
-
-          deploy_service stockchain-agent \
-            --image="${IMAGE}" \
-            --region="${GCP_REGION}" \
-            --service-account="${RUNTIME_SA}" \
-            --allow-unauthenticated \
-            --cpu=1 --memory=256Mi --cpu-boost \
-            --concurrency=40 --min-instances=0 --max-instances=1 --timeout=30s \
-            --set-env-vars="SERVICE_MODE=agent,SITE_URL=${SITE_URL},TRUST_PROXY=true,ENABLE_BACKGROUND_SYNC=false,SKIP_MIGRATIONS=true,DB_MAX_CONNECTIONS=2,ERPC_BASE_URL=none,LOG_FORMAT=json,RUST_LOG=${LOG_LEVEL},PUBSUB_TOPIC=${PUBSUB_TOPIC},SWAP_FEE_BPS=1,SWAP_FEE_RECIPIENT=${TREASURY_ADDRESS},X402_MODE=enforced,X402_PAY_TO=${TREASURY_ADDRESS}" \
-            --set-secrets="DATABASE_URL=supabase-database-url-session:latest,ORIGIN_SHARED_SECRET=origin-shared-secret:latest,UNISWAP_API_KEY=uniswap-api-key:latest"
+            --concurrency=80 --min-instances="${MIN_INSTANCES}" --max-instances=2 --timeout=30s \
+            --set-env-vars="SERVICE_MODE=all,SITE_URL=${SITE_URL},TRUST_PROXY=true,ENABLE_BACKGROUND_SYNC=false,SKIP_MIGRATIONS=true,DB_MAX_CONNECTIONS=5,ERPC_BASE_URL=none,LOG_FORMAT=json,RUST_LOG=${LOG_LEVEL},PUBSUB_TOPIC=${PUBSUB_TOPIC},SWAP_FEE_BPS=1,SWAP_FEE_RECIPIENT=${TREASURY_ADDRESS},X402_MODE=enforced,X402_PAY_TO=${TREASURY_ADDRESS}" \
+            --set-secrets="DATABASE_URL=supabase-database-url-session:latest,ORIGIN_SHARED_SECRET=origin-shared-secret:latest,TURNSTILE_SECRET_KEY=turnstile-secret-key:latest,UNISWAP_API_KEY=uniswap-api-key:latest" \
+            --quiet 2>&1 | sed -E 's#https://[^[:space:]]+\.run\.app#https://***.run.app#g'
 
       - name: Update scheduled indexer Cloud Run Jobs
         env:
@@ -219,13 +195,8 @@ jobs:
           set -euo pipefail
 
           API_URL="$(gcloud run services describe stockchain-api --region="${GCP_REGION}" --format='value(status.url)')"
-          TRADE_URL="$(gcloud run services describe stockchain-trade --region="${GCP_REGION}" --format='value(status.url)')"
-          AGENT_URL="$(gcloud run services describe stockchain-agent --region="${GCP_REGION}" --format='value(status.url)')"
-
-          for u in "${API_URL}" "${TRADE_URL}" "${AGENT_URL}"; do
-            [ -n "${u}" ] || { echo "Missing Cloud Run service URL" >&2; exit 1; }
-            echo "::add-mask::${u}"
-          done
+          [ -n "${API_URL}" ] || { echo "Missing Cloud Run service URL" >&2; exit 1; }
+          echo "::add-mask::${API_URL}"
 
           pnpm install --frozen-lockfile
           pnpm build:cf
@@ -234,12 +205,10 @@ jobs:
             --var "VITE_SITE_URL:${SITE_URL}"
 
           API_URL="${API_URL}" \
-          TRADE_URL="${TRADE_URL}" \
-          AGENT_URL="${AGENT_URL}" \
-          python3 -c 'import json, os; print(json.dumps({
-            "API_INTERNAL_URL": os.environ["API_URL"],
-            "TRADE_API_URL": os.environ["TRADE_URL"],
-            "AGENT_API_URL": os.environ["AGENT_URL"],
+          python3 -c 'import json, os; u = os.environ["API_URL"]; print(json.dumps({
+            "API_INTERNAL_URL": u,
+            "TRADE_API_URL": u,
+            "AGENT_API_URL": u,
             "ORIGIN_SHARED_SECRET": os.environ["ORIGIN_SHARED_SECRET"],
           }))' | pnpm exec wrangler secret bulk
 
@@ -253,6 +222,7 @@ jobs:
           curl --silent --show-error --fail "${SITE_URL}/api/v1/stocks?limit=1" >/dev/null
           curl --silent --show-error --fail "${SITE_URL}/api/v1/uniswap/config" >/dev/null
           curl --silent --show-error --fail "${SITE_URL}/.well-known/x402.json" >/dev/null
+          curl --silent --show-error --fail "${SITE_URL}/mcp" >/dev/null
           curl --silent --show-error --fail "${SITE_URL}/" >/dev/null
           curl --silent --show-error --fail "${SITE_URL}/trade" >/dev/null
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST "${SITE_URL}/api/v1/admin/sync")" = "404"

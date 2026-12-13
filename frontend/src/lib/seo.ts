@@ -119,8 +119,17 @@ export function siteJsonLd(): JsonLd[] {
       '@type': 'Organization',
       '@id': `${url}/#organization`,
       name: SITE_NAME,
+      description:
+        'Live liquidity, 24h volume and prices for tokenized stocks from every issuer on every chain, with routes to the deepest venue.',
       url,
       logo: absoluteUrl('/icons/icon-512.png'),
+      sameAs: ['https://github.com/poupou-web3/onchain-stocks'],
+      contactPoint: {
+        '@type': 'ContactPoint',
+        contactType: 'technical support',
+        url: `${url}/agents`,
+      },
+      address: 'Global (online)',
     },
     {
       '@context': 'https://schema.org',

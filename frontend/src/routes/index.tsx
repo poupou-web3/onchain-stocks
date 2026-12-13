@@ -5,7 +5,7 @@ import { fetchStocks } from '~/lib/api'
 import { chain } from '~/lib/chains'
 import { issuerName } from '~/lib/issuers'
 import { formatNumber, formatUsd, plural } from '~/lib/format'
-import { buildSeoHead, faqJsonLd, absoluteUrl, seoUsd } from '~/lib/seo'
+import { buildSeoHead, faqJsonLd, absoluteUrl, getSiteUrl, seoUsd } from '~/lib/seo'
 import { useFavorites } from '~/lib/favorites'
 import {
   activeChains,
@@ -82,7 +82,7 @@ export const Route = createFileRoute('/')({
               description:
                 'Pool liquidity (TVL), rolling 24-hour volume, prices and pool counts for tokenized stocks, counted per issuer and chain. Refreshed continuously from DEX Screener and on-chain reads.',
               url: absoluteUrl('/'),
-              creator: { '@type': 'Organization', name: 'Stocks 0nchain' },
+              creator: { '@id': `${getSiteUrl()}/#organization` },
               isAccessibleForFree: true,
               dateModified: index!.generatedAt,
               variableMeasured: ['TVL (USD)', '24h volume (USD)', 'Pool count', 'Venue price (USD)'],

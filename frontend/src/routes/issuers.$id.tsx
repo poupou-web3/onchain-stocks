@@ -41,15 +41,24 @@ export const Route = createFileRoute('/issuers/$id')({
         { name: row.name, path },
       ],
       jsonLd: [
-        {
-          '@context': 'https://schema.org',
-          '@type': 'Organization',
-          '@id': `${absoluteUrl(path)}#issuer`,
-          name: row.record?.name ?? row.name,
-          ...(row.record?.legal_entity ? { legalName: row.record.legal_entity } : {}),
-          ...(row.record?.source_links[0] ? { url: row.record.source_links[0].url } : {}),
-          description: `Issuer of tokenized stocks${row.byChain.length ? ` on ${listJoin(row.byChain.map((c) => chain(c.id).name))}` : ''}.`,
-        },
+        (() => {
+          const issuerUrl = row.record?.source_links[0]?.url ?? absoluteUrl(path)
+          return {
+            '@context': 'https://schema.org',
+            '@type': 'Organization',
+            '@id': `${absoluteUrl(path)}#issuer`,
+            name: row.record?.name ?? row.name,
+            ...(row.record?.legal_entity ? { legalName: row.record.legal_entity } : {}),
+            url: issuerUrl,
+            description: `Issuer of tokenized stocks${row.byChain.length ? ` on ${listJoin(row.byChain.map((c) => chain(c.id).name))}` : ''}.`,
+            contactPoint: {
+              '@type': 'ContactPoint',
+              contactType: 'issuer documentation',
+              url: issuerUrl,
+            },
+            address: 'See issuer documentation',
+          }
+        })(),
         faqJsonLd(issuerFaq(row)),
       ],
     })

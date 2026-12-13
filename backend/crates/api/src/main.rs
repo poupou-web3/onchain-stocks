@@ -400,6 +400,14 @@ async fn main() -> anyhow::Result<()> {
                 "/.well-known/agent-card.json",
                 get(discovery::well_known_agent_card),
             )
+            .route(
+                "/.well-known/mcp/server-card.json",
+                get(discovery::well_known_mcp_server_card),
+            )
+            .route(
+                "/.well-known/poppy.json",
+                get(discovery::well_known_poppy),
+            )
             .route("/.well-known/x402.json", get(discovery::well_known_x402));
     }
 
@@ -500,6 +508,14 @@ async fn main() -> anyhow::Result<()> {
                 .route(
                     "/.well-known/agent-card.json",
                     get(discovery::well_known_agent_card),
+                )
+                .route(
+                    "/.well-known/mcp/server-card.json",
+                    get(discovery::well_known_mcp_server_card),
+                )
+                .route(
+                    "/.well-known/poppy.json",
+                    get(discovery::well_known_poppy),
                 )
                 .route("/.well-known/x402.json", get(discovery::well_known_x402));
         }

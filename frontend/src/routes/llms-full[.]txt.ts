@@ -45,11 +45,19 @@ export const Route = createFileRoute('/llms-full.txt')({
 
         const body = `# Stocks 0nchain — Full Agent Reference
 
+## Purpose
+Live, non-blended tokenized stock liquidity, 24h volume, venue pricing, issuer mechanics, and non-custodial Uniswap UniversalRouter v2.1.2 contract references across supported chains.
+
+## When to use
+Use this document for a compact snapshot of active chains, issuers, top liquid tickers, and verified execution contracts. For real-time queries, call the MCP endpoint (${site}/mcp) or OpenAPI endpoints (${site}/openapi.json).
+
 Canonical Site: ${site}
 MCP Streamable HTTP: ${site}/mcp
+MCP Server Card: ${site}/.well-known/mcp/server-card.json
 OpenAPI 3.1: ${site}/openapi.json
 x402 Catalog: ${site}/.well-known/x402.json
 A2A Agent Card: ${site}/.well-known/agent-card.json
+Poppy Manifest: ${site}/.well-known/poppy.json
 Hedera P&L Ledger: ${site}/api/v1/hedera/ledger
 
 ## Active Chains

@@ -161,10 +161,21 @@ export const Route = createFileRoute('/stocks/$ticker')({
           ...(loaderData.underlying.isin
             ? { identifier: { '@type': 'PropertyValue', propertyID: 'ISIN', value: loaderData.underlying.isin } }
             : {}),
-          provider: f.issuers.map((i) => ({
-            '@type': 'Organization',
-            name: loaderData.issuers.find((x) => x.id === i)?.name ?? issuerName(i),
-          })),
+          provider: f.issuers.map((i) => {
+            const issuerRecord = loaderData.issuers.find((x) => x.id === i)
+            const issuerUrl = issuerRecord?.source_links[0]?.url ?? absoluteUrl(`/issuers/${i}`)
+            return {
+              '@type': 'Organization',
+              name: issuerRecord?.name ?? issuerName(i),
+              url: issuerUrl,
+              contactPoint: {
+                '@type': 'ContactPoint',
+                contactType: 'issuer documentation',
+                url: issuerUrl,
+              },
+              address: 'See issuer documentation',
+            }
+          }),
           ...(f.summary.ref ? { offers: { '@type': 'Offer', price: f.summary.ref.toFixed(2), priceCurrency: 'USD' } } : {}),
         },
         faqJsonLd(f.faq),

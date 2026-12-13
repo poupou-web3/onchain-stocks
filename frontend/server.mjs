@@ -97,8 +97,7 @@ function isBackendPath(pathname) {
     pathname.startsWith('/api/v1/') ||
     pathname === '/mcp' ||
     pathname === '/openapi.json' ||
-    pathname === '/.well-known/x402.json' ||
-    pathname === '/.well-known/agent-card.json'
+    pathname.startsWith('/.well-known/')
   )
 }
 

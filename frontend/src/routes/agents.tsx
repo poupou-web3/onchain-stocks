@@ -311,6 +311,7 @@ function AgentsHubPage() {
                       type="button"
                       onClick={() => copyText(`prompt-${idx}`, prompt)}
                       title="Copy prompt"
+                      aria-label={`Copy prompt ${idx + 1}`}
                       className="shrink-0 rounded-md p-1 text-dim hover:bg-slate-800 hover:text-white"
                     >
                       {copiedId === `prompt-${idx}` ? (

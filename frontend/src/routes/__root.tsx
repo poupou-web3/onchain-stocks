@@ -11,6 +11,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { AppShell } from '~/components/layout/AppShell'
 import { Web3Provider } from '~/components/wallet/Web3Provider'
 import { siteJsonLd } from '~/lib/seo'
+import { registerWebMcpTools } from '~/lib/webmcp'
 import appCss from '~/styles/app.css?url'
 
 export interface RouterContext {
@@ -49,6 +50,19 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       { rel: 'icon', href: '/icons/favicon-32.png', type: 'image/png', sizes: '32x32' },
       { rel: 'apple-touch-icon', href: '/icons/apple-touch-icon.png', sizes: '180x180' },
       { rel: 'alternate', type: 'text/plain', href: '/llms.txt', title: 'llms.txt' },
+      { rel: 'service-doc', href: '/agents', title: 'Stocks 0nchain API and agent documentation' },
+      {
+        rel: 'service-desc',
+        type: 'application/vnd.oai.openapi+json',
+        href: '/openapi.json',
+        title: 'Stocks 0nchain OpenAPI 3.1 specification',
+      },
+      {
+        rel: 'mcp-server-card',
+        type: 'application/mcp-server-card+json',
+        href: '/.well-known/mcp/server-card.json',
+        title: 'Stocks 0nchain MCP Server Card',
+      },
     ],
     scripts: [
       ...siteJsonLd().map((schema) => ({
@@ -77,6 +91,7 @@ function RootDocument() {
   const { queryClient } = Route.useRouteContext()
 
   useEffect(() => {
+    registerWebMcpTools()
     if ('serviceWorker' in navigator && import.meta.env.PROD) {
       navigator.serviceWorker.register('/sw.js').catch(() => {})
     }

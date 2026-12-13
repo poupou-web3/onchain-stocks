@@ -34,12 +34,36 @@ export function getApiBaseUrl(path = ''): string {
   ).replace(/\/$/, '')
 }
 
+interface SsrVisitorContext {
+  ip?: string
+  country?: string
+  userAgent?: string
+}
+
+function getSsrVisitorContext(): SsrVisitorContext | undefined {
+  const getter = (
+    globalThis as { __STOCKCHAIN_GET_SSR_VISITOR__?: () => SsrVisitorContext | undefined }
+  ).__STOCKCHAIN_GET_SSR_VISITOR__
+  return typeof getter === 'function' ? getter() : undefined
+}
+
 export function getServerApiHeaders(extra: Record<string, string> = {}): Record<string, string> {
   const headers: Record<string, string> = { Accept: 'application/json', ...extra }
   if (typeof window === 'undefined') {
     const secret = process.env.ORIGIN_SHARED_SECRET?.trim()
     if (secret) {
       headers['x-origin-secret'] = secret
+    }
+    const visitor = getSsrVisitorContext()
+    if (visitor?.ip) {
+      headers['cf-connecting-ip'] = visitor.ip
+      headers['x-forwarded-for'] = visitor.ip
+    }
+    if (visitor?.country) {
+      headers['cf-ipcountry'] = visitor.country
+    }
+    if (visitor?.userAgent) {
+      headers['user-agent'] = visitor.userAgent
     }
     headers['x-stockchain-caller'] = 'web_ssr'
   }

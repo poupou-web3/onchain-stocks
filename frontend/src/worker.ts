@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import handler from '@tanstack/react-start/server-entry'
 
 export interface WorkerEnv {
@@ -7,6 +8,43 @@ export interface WorkerEnv {
   ORIGIN_SHARED_SECRET?: string
   SITE_URL?: string
   VITE_SITE_URL?: string
+}
+
+interface SsrVisitorContext {
+  ip?: string
+  country?: string
+  userAgent?: string
+}
+
+type CfRequest = Request & { cf?: { country?: unknown } }
+
+const ssrVisitorStorage = new AsyncLocalStorage<SsrVisitorContext>()
+;(globalThis as Record<string, unknown>).__STOCKCHAIN_GET_SSR_VISITOR__ = () =>
+  ssrVisitorStorage.getStore()
+
+function extractCountry(request: Request): string | undefined {
+  const fromHeader = request.headers.get('cf-ipcountry')?.trim().toUpperCase()
+  if (fromHeader && fromHeader.length === 2 && fromHeader !== 'XX') {
+    return fromHeader
+  }
+  const cfCountry = (request as CfRequest).cf?.country
+  if (typeof cfCountry === 'string') {
+    const normalized = cfCountry.trim().toUpperCase()
+    if (normalized.length === 2 && normalized !== 'XX') {
+      return normalized
+    }
+  }
+  return undefined
+}
+
+function extractVisitorContext(request: Request): SsrVisitorContext {
+  const ip =
+    request.headers.get('cf-connecting-ip')?.trim() ||
+    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    undefined
+  const country = extractCountry(request)
+  const userAgent = request.headers.get('user-agent')?.trim() || undefined
+  return { ip, country, userAgent }
 }
 
 const MAX_PROXY_BODY_BYTES = 256 * 1024
@@ -138,6 +176,10 @@ async function proxyToBackend(request: Request, env: WorkerEnv): Promise<Respons
   if (cfIp) {
     headers.set('x-forwarded-for', cfIp)
   }
+  const country = extractCountry(request)
+  if (country) {
+    headers.set('cf-ipcountry', country)
+  }
   if (env.ORIGIN_SHARED_SECRET) {
     headers.set('x-origin-secret', env.ORIGIN_SHARED_SECRET)
   }
@@ -212,6 +254,7 @@ export default {
       return proxyToBackend(request, env)
     }
 
-    return handler.fetch(request)
+    const visitor = extractVisitorContext(request)
+    return ssrVisitorStorage.run(visitor, () => handler.fetch(request))
   },
 }

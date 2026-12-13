@@ -1,6 +1,10 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { fileURLToPath } from 'node:url'
 import { serve } from 'srvx'
 import { staticMiddleware } from 'srvx/static'
+
+const ssrVisitorStorage = new AsyncLocalStorage()
+globalThis.__STOCKCHAIN_GET_SSR_VISITOR__ = () => ssrVisitorStorage.getStore()
 
 process.env.NODE_ENV ??= 'production'
 const { default: app } = await import('./dist/server/server.js')
@@ -99,7 +103,19 @@ function isBackendPath(pathname) {
 }
 
 await serve({
-  fetch: app.fetch,
+  fetch: (request) => {
+    const socketIp = request.runtime?.node?.req?.socket?.remoteAddress
+    const ip =
+      (trustUpstreamProxy
+        ? request.headers.get('cf-connecting-ip')?.trim() ||
+          request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
+        : undefined) || socketIp
+    const rawCountry = request.headers.get('cf-ipcountry')?.trim().toUpperCase()
+    const country =
+      rawCountry && rawCountry.length === 2 && rawCountry !== 'XX' ? rawCountry : undefined
+    const userAgent = request.headers.get('user-agent')?.trim() || undefined
+    return ssrVisitorStorage.run({ ip, country, userAgent }, () => app.fetch(request))
+  },
   middleware: [
     async (request, next) => {
       const { pathname, search } = new URL(request.url)

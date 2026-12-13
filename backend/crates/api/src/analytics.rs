@@ -281,7 +281,7 @@ impl AnalyticsPublisher {
     }
 
     fn hash_client(&self, day: &str, ip: &str, ua: &str) -> String {
-        let ua_prefix = &ua[..ua.len().min(64)];
+        let ua_prefix: String = ua.chars().take(64).collect();
         let digest = keccak256(format!("{}|{day}|{ip}|{ua_prefix}", self.hash_salt).as_bytes());
         hex::encode(&digest.as_slice()[..8])
     }
@@ -361,6 +361,32 @@ pub async fn analytics_middleware(
     response
 }
 
+fn is_crawler_user_agent(ua: &str) -> bool {
+    let lower = ua.to_ascii_lowercase();
+    const PATTERNS: &[&str] = &[
+        "bot",
+        "crawler",
+        "spider",
+        "slurp",
+        "anthropic-ai",
+        "chatgpt-user",
+        "oai-searchbot",
+        "perplexity",
+        "bytespider",
+        "facebookexternalhit",
+        "whatsapp",
+        "headlesschrome",
+        "lighthouse",
+        "ahrefs",
+        "semrush",
+        "mj12",
+        "petalbot",
+        "uptime",
+        "monitoring",
+    ];
+    PATTERNS.iter().any(|pat| lower.contains(pat))
+}
+
 fn classify_caller(route: &str, headers: &HeaderMap) -> &'static str {
     if route == "/mcp" || headers.contains_key("mcp-session-id") {
         return "mcp";
@@ -371,12 +397,22 @@ fn classify_caller(route: &str, headers: &HeaderMap) -> &'static str {
     {
         return "x402_agent";
     }
+    let ua = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
     if let Some(kind) = headers
         .get("x-stockchain-caller")
         .and_then(|v| v.to_str().ok())
     {
         return match kind {
-            "web_ssr" => "web_ssr",
+            "web_ssr" => {
+                if is_crawler_user_agent(ua) {
+                    "web_ssr_bot"
+                } else {
+                    "web_ssr"
+                }
+            }
             "web_browser" => "web_browser",
             _ => "direct_api",
         };
@@ -456,6 +492,22 @@ mod tests {
         assert_eq!(classify_caller("/api/v1/agent/screener", &h), "x402_agent");
         assert_eq!(classify_caller("/api/v1/stocks", &h), "direct_api");
         h.insert("x-stockchain-caller", HeaderValue::from_static("web_ssr"));
+        h.insert(
+            "user-agent",
+            HeaderValue::from_static("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0"),
+        );
         assert_eq!(classify_caller("/api/v1/stocks", &h), "web_ssr");
+
+        h.insert(
+            "user-agent",
+            HeaderValue::from_static("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"),
+        );
+        assert_eq!(classify_caller("/api/v1/stocks", &h), "web_ssr_bot");
+
+        h.insert("user-agent", HeaderValue::from_static("ClaudeBot/1.0"));
+        assert_eq!(classify_caller("/api/v1/stocks", &h), "web_ssr_bot");
+
+        h.insert("user-agent", HeaderValue::from_static("ChatGPT-User/1.0"));
+        assert_eq!(classify_caller("/api/v1/stocks", &h), "web_ssr_bot");
     }
 }

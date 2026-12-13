@@ -170,7 +170,8 @@ for secret_name in \
   supabase-database-url-tx \
   supabase-database-url-session \
   origin-shared-secret \
-  turnstile-secret-key; do
+  turnstile-secret-key \
+  uniswap-api-key; do
   if ! gcloud secrets describe "${secret_name}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
     gcloud secrets create "${secret_name}" \
       --replication-policy="user-managed" \

@@ -4,9 +4,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing::warn;
+
+const DEFAULT_RPC_TIMEOUT_SECS: u64 = 6;
+const RPC_CONNECT_TIMEOUT_SECS: u64 = 3;
+const UNHEALTHY_ENDPOINT_COOLDOWN: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 pub struct RpcConfig {
@@ -73,12 +77,11 @@ impl RpcConfig {
                 "BASE_RPC_URLS",
                 "BASE_FALLBACK_RPC_URL",
                 &[
-                    "https://base.drpc.org",
                     "https://base-rpc.publicnode.com",
                     "https://mainnet.base.org",
-                    "https://1rpc.io/base",
-                    "https://base.llamarpc.com",
+                    "https://base.drpc.org",
                     "https://base.meowrpc.com",
+                    "https://1rpc.io/base",
                 ],
             ),
         );
@@ -101,11 +104,10 @@ impl RpcConfig {
                 "ETH_RPC_URLS",
                 "ETH_FALLBACK_RPC_URL",
                 &[
-                    "https://eth.drpc.org",
                     "https://ethereum-rpc.publicnode.com",
-                    "https://eth.llamarpc.com",
-                    "https://1rpc.io/eth",
+                    "https://eth.drpc.org",
                     "https://eth.meowrpc.com",
+                    "https://1rpc.io/eth",
                 ],
             ),
         );
@@ -116,11 +118,10 @@ impl RpcConfig {
                 "BSC_RPC_URLS",
                 "BSC_FALLBACK_RPC_URL",
                 &[
-                    "https://bsc.drpc.org",
                     "https://bsc-rpc.publicnode.com",
+                    "https://bsc.drpc.org",
                     "https://bsc-dataseed.bnbchain.org",
                     "https://bsc-dataseed1.defibit.io",
-                    "https://1rpc.io/bnb",
                 ],
             ),
         );
@@ -168,9 +169,20 @@ impl RpcConfig {
                 "HEDERA_CUSTOM_RPC_URL",
                 "HEDERA_RPC_URLS",
                 "HEDERA_FALLBACK_RPC_URL",
+                &["https://mainnet.hashio.io/api"],
+            ),
+        );
+        fallback_urls.insert(
+            42161,
+            collect_chain_urls(
+                "ARBITRUM_CUSTOM_RPC_URL",
+                "ARBITRUM_RPC_URLS",
+                "ARBITRUM_FALLBACK_RPC_URL",
                 &[
-                    "https://mainnet.hashio.io/api",
-                    "https://295.rpc.thirdweb.com",
+                    "https://arbitrum-one-rpc.publicnode.com",
+                    "https://arb1.arbitrum.io/rpc",
+                    "https://arbitrum.drpc.org",
+                    "https://1rpc.io/arb",
                 ],
             ),
         );
@@ -196,6 +208,7 @@ pub struct ErpcClient {
     http: Client,
     config: RpcConfig,
     rr: Arc<AtomicUsize>,
+    unhealthy_until: Arc<Mutex<HashMap<String, Instant>>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -205,16 +218,31 @@ struct RpcResponse {
     error: Option<Value>,
 }
 
+enum RpcAttemptError {
+    /// Deterministic on-chain EVM revert (e.g. JSON-RPC error code 3 / execution reverted).
+    /// Retrying another RPC node will return the same revert, so do not fail over.
+    ExecutionRevert(anyhow::Error),
+    /// Transport, HTTP, rate-limit, timeout, or upstream node failure — safe to fail over.
+    Retriable(anyhow::Error),
+}
+
 impl ErpcClient {
     pub fn new(config: RpcConfig) -> Result<Self> {
+        let timeout_secs = std::env::var("RPC_TIMEOUT_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|v| v.clamp(2, 30))
+            .unwrap_or(DEFAULT_RPC_TIMEOUT_SECS);
         let http = Client::builder()
-            .timeout(Duration::from_secs(20))
+            .connect_timeout(Duration::from_secs(RPC_CONNECT_TIMEOUT_SECS))
+            .timeout(Duration::from_secs(timeout_secs))
             .pool_max_idle_per_host(8)
             .build()?;
         Ok(Self {
             http,
             config,
             rr: Arc::new(AtomicUsize::new(0)),
+            unhealthy_until: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -225,6 +253,26 @@ impl ErpcClient {
             .map(|base| format!("{base}/{chain_id}"))
     }
 
+    fn mark_unhealthy(&self, url: &str) {
+        if let Ok(mut guard) = self.unhealthy_until.lock() {
+            guard.insert(url.to_string(), Instant::now() + UNHEALTHY_ENDPOINT_COOLDOWN);
+        }
+    }
+
+    fn mark_healthy(&self, url: &str) {
+        if let Ok(mut guard) = self.unhealthy_until.lock() {
+            guard.remove(url);
+        }
+    }
+
+    fn is_cooled_down(&self, url: &str, now: Instant) -> bool {
+        self.unhealthy_until
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(url).copied())
+            .is_some_and(|until| until > now)
+    }
+
     fn rotated_fallback_urls(&self, chain_id: u64) -> Vec<&str> {
         let Some(urls) = self.config.fallback_urls.get(&chain_id) else {
             return Vec::new();
@@ -233,11 +281,18 @@ impl ErpcClient {
             return Vec::new();
         }
         let start = self.rr.fetch_add(1, Ordering::Relaxed) % urls.len();
-        urls[start..]
-            .iter()
-            .chain(urls[..start].iter())
-            .map(String::as_str)
-            .collect()
+        let now = Instant::now();
+        let mut healthy = Vec::with_capacity(urls.len());
+        let mut cooled = Vec::new();
+        for url in urls[start..].iter().chain(urls[..start].iter()) {
+            if self.is_cooled_down(url, now) {
+                cooled.push(url.as_str());
+            } else {
+                healthy.push(url.as_str());
+            }
+        }
+        healthy.extend(cooled);
+        healthy
     }
 
     async fn post_json(&self, url: &str, payload: &Value) -> Result<Value> {
@@ -276,10 +331,19 @@ impl ErpcClient {
             match self
                 .post_json(&primary_url, &payload)
                 .await
+                .map_err(RpcAttemptError::Retriable)
                 .and_then(Self::extract_single_result)
             {
-                Ok(result) => return Ok(result),
-                Err(primary_err) => {
+                Ok(result) => {
+                    self.mark_healthy(&primary_url);
+                    return Ok(result);
+                }
+                Err(RpcAttemptError::ExecutionRevert(err)) => {
+                    self.mark_healthy(&primary_url);
+                    return Err(err);
+                }
+                Err(RpcAttemptError::Retriable(primary_err)) => {
+                    self.mark_unhealthy(&primary_url);
                     warn!(
                         chain_id,
                         %primary_err,
@@ -295,10 +359,19 @@ impl ErpcClient {
             match self
                 .post_json(url, &payload)
                 .await
+                .map_err(RpcAttemptError::Retriable)
                 .and_then(Self::extract_single_result)
             {
-                Ok(result) => return Ok(result),
-                Err(err) => {
+                Ok(result) => {
+                    self.mark_healthy(url);
+                    return Ok(result);
+                }
+                Err(RpcAttemptError::ExecutionRevert(err)) => {
+                    self.mark_healthy(url);
+                    return Err(err);
+                }
+                Err(RpcAttemptError::Retriable(err)) => {
+                    self.mark_unhealthy(url);
                     if idx + 1 < urls.len() {
                         warn!(
                             chain_id,
@@ -316,14 +389,19 @@ impl ErpcClient {
         Err(last_err.unwrap_or_else(|| anyhow!("No RPC endpoints configured for chain {chain_id}")))
     }
 
-    fn extract_single_result(val: Value) -> Result<Value> {
-        let resp: RpcResponse =
-            serde_json::from_value(val).map_err(|_| anyhow!("Invalid JSON-RPC result"))?;
+    fn extract_single_result(val: Value) -> std::result::Result<Value, RpcAttemptError> {
+        let resp: RpcResponse = serde_json::from_value(val)
+            .map_err(|_| RpcAttemptError::Retriable(anyhow!("Invalid JSON-RPC result")))?;
         if let Some(err) = resp.error {
-            return Err(rpc_error(&err));
+            let sanitized = rpc_error(&err);
+            return if is_execution_revert(&err) {
+                Err(RpcAttemptError::ExecutionRevert(sanitized))
+            } else {
+                Err(RpcAttemptError::Retriable(sanitized))
+            };
         }
         resp.result
-            .ok_or_else(|| anyhow!("JSON-RPC response missing result"))
+            .ok_or_else(|| RpcAttemptError::Retriable(anyhow!("JSON-RPC response missing result")))
     }
 
     /// Sends a JSON-RPC batch and returns results ordered to match input calls.
@@ -373,13 +451,16 @@ impl ErpcClient {
             for (idx, url) in urls.iter().enumerate() {
                 match self.post_json(url, &payload).await {
                     Ok(val) if val.is_array() => {
+                        self.mark_healthy(url);
                         raw_result = Some(val);
                         break;
                     }
                     Ok(_) => {
+                        self.mark_unhealthy(url);
                         last_err = Some(anyhow!("Expected JSON-RPC batch array"));
                     }
                     Err(err) => {
+                        self.mark_unhealthy(url);
                         if idx + 1 < urls.len() {
                             warn!(
                                 chain_id,
@@ -481,12 +562,39 @@ impl ErpcClient {
         let response = tokio::time::timeout(Duration::from_secs(2), self.post_json(url, payload))
             .await
             .map_err(|_| anyhow!("RPC health check timed out"))??;
-        let id = Self::extract_single_result(response)?;
+        let id = Self::extract_single_result(response).map_err(|err| match err {
+            RpcAttemptError::ExecutionRevert(e) | RpcAttemptError::Retriable(e) => e,
+        })?;
         if parse_chain_id(&id) != Some(chain_id) {
             return Err(anyhow!("RPC returned an unexpected chain ID"));
         }
         Ok(())
     }
+}
+
+fn is_execution_revert(error: &Value) -> bool {
+    let code = error.get("code").and_then(Value::as_i64);
+    if code == Some(3) {
+        return true;
+    }
+    if let Some(msg) = error.get("message").and_then(Value::as_str) {
+        let lower = msg.to_ascii_lowercase();
+        if lower.contains("revert")
+            || lower.contains("invalid opcode")
+            || lower.contains("out of gas")
+        {
+            return true;
+        }
+    }
+    if let Some(data) = error.get("data").and_then(Value::as_str) {
+        let trimmed = data.trim();
+        if let Some(hex_body) = trimmed.strip_prefix("0x") {
+            if hex_body.len() >= 8 && hex_body.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn rpc_error(error: &Value) -> anyhow::Error {
@@ -541,5 +649,49 @@ mod tests {
             vec!["https://b.example", "https://a.example"]
         );
         assert!(client.erpc_url(8453).is_none());
+
+        client.mark_unhealthy("https://a.example");
+        assert_eq!(
+            client.rotated_fallback_urls(8453),
+            vec!["https://b.example", "https://a.example"]
+        );
+        assert_eq!(
+            client.rotated_fallback_urls(8453),
+            vec!["https://b.example", "https://a.example"]
+        );
+        client.mark_healthy("https://a.example");
+        assert_eq!(
+            client.rotated_fallback_urls(8453),
+            vec!["https://a.example", "https://b.example"]
+        );
+    }
+
+    #[test]
+    fn distinguishes_execution_reverts_from_retriable_node_errors() {
+        assert!(is_execution_revert(&json!({
+            "code": 3,
+            "message": "execution reverted"
+        })));
+        assert!(is_execution_revert(&json!({
+            "code": -32000,
+            "message": "VM execution error: Reverted"
+        })));
+        assert!(is_execution_revert(&json!({
+            "code": -32015,
+            "message": "Transaction execution error",
+            "data": "0x08c379a000000000"
+        })));
+        assert!(!is_execution_revert(&json!({
+            "code": -32005,
+            "message": "limit exceeded"
+        })));
+        assert!(!is_execution_revert(&json!({
+            "code": -32000,
+            "message": "header not found"
+        })));
+        assert!(!is_execution_revert(&json!({
+            "code": -32603,
+            "message": "internal server error"
+        })));
     }
 }

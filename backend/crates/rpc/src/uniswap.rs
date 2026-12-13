@@ -667,8 +667,47 @@ async fn resolve_v4_pool_keys(
     Ok(resolved)
 }
 
-async fn quote_v4_pool(
-    rpc: &ErpcClient,
+enum QuoteProbeKind {
+    V4Single {
+        pool_id: B256,
+        key: PoolKey,
+        lp_fee: u32,
+        fee_is_dynamic: bool,
+        zero_for_one: bool,
+        wrap_input: bool,
+        unwrap_output: bool,
+    },
+    V3Single {
+        eff_in: Address,
+        eff_out: Address,
+        fee: u32,
+        wrap_input: bool,
+        unwrap_output: bool,
+    },
+    V3TwoHop {
+        eff_in: Address,
+        mid: Address,
+        mid_label: &'static str,
+        eff_out: Address,
+        fee1: u32,
+        fee2: u32,
+        wrap_input: bool,
+        unwrap_output: bool,
+    },
+    V2Path {
+        path: Vec<Address>,
+        via_label: Option<&'static str>,
+        wrap_input: bool,
+        unwrap_output: bool,
+    },
+}
+
+struct QuoteProbe {
+    call: Call3,
+    kind: QuoteProbeKind,
+}
+
+fn build_v4_probe(
     cfg: &UniswapChainConfig,
     pool_id: B256,
     key: PoolKey,
@@ -677,7 +716,7 @@ async fn quote_v4_pool(
     token_in: Address,
     token_out: Address,
     amount_in: U256,
-) -> Option<QuoteCandidate> {
+) -> Option<QuoteProbe> {
     let amount_in_u128 = u128::try_from(amount_in).ok()?;
     let input_is_native = token_in.is_zero();
     let output_is_native = token_out.is_zero();
@@ -721,48 +760,326 @@ async fn quote_v4_pool(
             hookData: Bytes::new(),
         },
     };
-    let raw = eth_call_raw(rpc, cfg.chain_id, cfg.v4_quoter, &call.abi_encode())
-        .await
-        .ok()?;
-    let ret = quoteExactInputSingle_0Call::abi_decode_returns(&raw).ok()?;
-    if ret.amountOut.is_zero() {
-        return None;
-    }
-
-    let pool_id_hex = format!("{pool_id:#x}");
-    let hooks_hex = format!("{:#x}", key.hooks);
-    let has_hooks = !key.hooks.is_zero();
-    let label = format!(
-        "Uniswap v4 · {}{}",
-        format_fee_label(lp_fee, fee_is_dynamic),
-        if has_hooks { " · Hooked" } else { "" }
-    );
-
-    Some(QuoteCandidate {
-        protocol: "uniswap_v4".to_string(),
-        route_label: label,
-        amount_out_raw: ret.amountOut.to_string(),
-        gas_estimate: u64::try_from(ret.gasEstimate).ok(),
-        fee_pips: Some(lp_fee),
-        fee_is_dynamic,
-        pool_id: Some(pool_id_hex.clone()),
-        hooks: has_hooks.then_some(hooks_hex.clone()),
-        direct_route: DirectRouteSpec::V4Single {
-            pool_id: pool_id_hex,
-            pool_key: V4PoolKeyDto {
-                currency0: format!("{:#x}", key.currency0),
-                currency1: format!("{:#x}", key.currency1),
-                fee: key.fee.to::<u32>(),
-                tick_spacing: key.tickSpacing.as_i32(),
-                hooks: hooks_hex,
-            },
-            zero_for_one,
-            lp_fee_pips: lp_fee,
+    Some(QuoteProbe {
+        call: Call3 {
+            target: cfg.v4_quoter,
+            allowFailure: true,
+            callData: call.abi_encode().into(),
+        },
+        kind: QuoteProbeKind::V4Single {
+            pool_id,
+            key,
+            lp_fee,
             fee_is_dynamic,
+            zero_for_one,
             wrap_input,
             unwrap_output,
         },
     })
+}
+
+fn build_v3_single_probe(
+    cfg: &UniswapChainConfig,
+    eff_in: Address,
+    eff_out: Address,
+    fee: u32,
+    amount_in: U256,
+    wrap_input: bool,
+    unwrap_output: bool,
+) -> Option<QuoteProbe> {
+    let fee_u24 = U24::try_from(fee).ok()?;
+    let call = quoteExactInputSingle_1Call {
+        params: QuoteExactInputSingleParamsV3 {
+            tokenIn: eff_in,
+            tokenOut: eff_out,
+            amountIn: amount_in,
+            fee: fee_u24,
+            sqrtPriceLimitX96: U160::ZERO,
+        },
+    };
+    Some(QuoteProbe {
+        call: Call3 {
+            target: cfg.v3_quoter_v2,
+            allowFailure: true,
+            callData: call.abi_encode().into(),
+        },
+        kind: QuoteProbeKind::V3Single {
+            eff_in,
+            eff_out,
+            fee,
+            wrap_input,
+            unwrap_output,
+        },
+    })
+}
+
+fn build_v3_two_hop_probe(
+    cfg: &UniswapChainConfig,
+    eff_in: Address,
+    mid: Address,
+    mid_label: &'static str,
+    eff_out: Address,
+    fee1: u32,
+    fee2: u32,
+    amount_in: U256,
+    wrap_input: bool,
+    unwrap_output: bool,
+) -> Option<QuoteProbe> {
+    let path = encode_v3_path(&[eff_in, mid, eff_out], &[fee1, fee2]).ok()?;
+    let call = quoteExactInputCall {
+        path,
+        amountIn: amount_in,
+    };
+    Some(QuoteProbe {
+        call: Call3 {
+            target: cfg.v3_quoter_v2,
+            allowFailure: true,
+            callData: call.abi_encode().into(),
+        },
+        kind: QuoteProbeKind::V3TwoHop {
+            eff_in,
+            mid,
+            mid_label,
+            eff_out,
+            fee1,
+            fee2,
+            wrap_input,
+            unwrap_output,
+        },
+    })
+}
+
+fn build_v2_path_probe(
+    cfg: &UniswapChainConfig,
+    path: Vec<Address>,
+    via_label: Option<&'static str>,
+    amount_in: U256,
+    wrap_input: bool,
+    unwrap_output: bool,
+) -> QuoteProbe {
+    let call = getAmountsOutCall {
+        amountIn: amount_in,
+        path: path.clone(),
+    };
+    QuoteProbe {
+        call: Call3 {
+            target: cfg.v2_router_02,
+            allowFailure: true,
+            callData: call.abi_encode().into(),
+        },
+        kind: QuoteProbeKind::V2Path {
+            path,
+            via_label,
+            wrap_input,
+            unwrap_output,
+        },
+    }
+}
+
+fn decode_probe_result(kind: &QuoteProbeKind, raw: &[u8]) -> Option<QuoteCandidate> {
+    match kind {
+        QuoteProbeKind::V4Single {
+            pool_id,
+            key,
+            lp_fee,
+            fee_is_dynamic,
+            zero_for_one,
+            wrap_input,
+            unwrap_output,
+        } => {
+            let ret = quoteExactInputSingle_0Call::abi_decode_returns(raw).ok()?;
+            if ret.amountOut.is_zero() {
+                return None;
+            }
+            let pool_id_hex = format!("{pool_id:#x}");
+            let hooks_hex = format!("{:#x}", key.hooks);
+            let has_hooks = !key.hooks.is_zero();
+            let label = format!(
+                "Uniswap v4 · {}{}",
+                format_fee_label(*lp_fee, *fee_is_dynamic),
+                if has_hooks { " · Hooked" } else { "" }
+            );
+            Some(QuoteCandidate {
+                protocol: "uniswap_v4".to_string(),
+                route_label: label,
+                amount_out_raw: ret.amountOut.to_string(),
+                gas_estimate: u64::try_from(ret.gasEstimate).ok(),
+                fee_pips: Some(*lp_fee),
+                fee_is_dynamic: *fee_is_dynamic,
+                pool_id: Some(pool_id_hex.clone()),
+                hooks: has_hooks.then_some(hooks_hex.clone()),
+                direct_route: DirectRouteSpec::V4Single {
+                    pool_id: pool_id_hex,
+                    pool_key: V4PoolKeyDto {
+                        currency0: format!("{:#x}", key.currency0),
+                        currency1: format!("{:#x}", key.currency1),
+                        fee: key.fee.to::<u32>(),
+                        tick_spacing: key.tickSpacing.as_i32(),
+                        hooks: hooks_hex,
+                    },
+                    zero_for_one: *zero_for_one,
+                    lp_fee_pips: *lp_fee,
+                    fee_is_dynamic: *fee_is_dynamic,
+                    wrap_input: *wrap_input,
+                    unwrap_output: *unwrap_output,
+                },
+            })
+        }
+        QuoteProbeKind::V3Single {
+            eff_in,
+            eff_out,
+            fee,
+            wrap_input,
+            unwrap_output,
+        } => {
+            let ret = quoteExactInputSingle_1Call::abi_decode_returns(raw).ok()?;
+            if ret.amountOut.is_zero() {
+                return None;
+            }
+            Some(QuoteCandidate {
+                protocol: "uniswap_v3".to_string(),
+                route_label: format!("Uniswap v3 · {}", format_fee_label(*fee, false)),
+                amount_out_raw: ret.amountOut.to_string(),
+                gas_estimate: u64::try_from(ret.gasEstimate).ok(),
+                fee_pips: Some(*fee),
+                fee_is_dynamic: false,
+                pool_id: None,
+                hooks: None,
+                direct_route: DirectRouteSpec::V3Path {
+                    path_tokens: vec![format!("{eff_in:#x}"), format!("{eff_out:#x}")],
+                    path_fees: vec![*fee],
+                    wrap_input: *wrap_input,
+                    unwrap_output: *unwrap_output,
+                },
+            })
+        }
+        QuoteProbeKind::V3TwoHop {
+            eff_in,
+            mid,
+            mid_label,
+            eff_out,
+            fee1,
+            fee2,
+            wrap_input,
+            unwrap_output,
+        } => {
+            let ret = quoteExactInputCall::abi_decode_returns(raw).ok()?;
+            if ret.amountOut.is_zero() {
+                return None;
+            }
+            Some(QuoteCandidate {
+                protocol: "uniswap_v3".to_string(),
+                route_label: format!(
+                    "Uniswap v3 2-hop via {mid_label} ({} + {})",
+                    format_fee_label(*fee1, false),
+                    format_fee_label(*fee2, false)
+                ),
+                amount_out_raw: ret.amountOut.to_string(),
+                gas_estimate: u64::try_from(ret.gasEstimate).ok(),
+                fee_pips: Some(fee1.saturating_add(*fee2)),
+                fee_is_dynamic: false,
+                pool_id: None,
+                hooks: None,
+                direct_route: DirectRouteSpec::V3Path {
+                    path_tokens: vec![
+                        format!("{eff_in:#x}"),
+                        format!("{mid:#x}"),
+                        format!("{eff_out:#x}"),
+                    ],
+                    path_fees: vec![*fee1, *fee2],
+                    wrap_input: *wrap_input,
+                    unwrap_output: *unwrap_output,
+                },
+            })
+        }
+        QuoteProbeKind::V2Path {
+            path,
+            via_label,
+            wrap_input,
+            unwrap_output,
+        } => {
+            let amounts = getAmountsOutCall::abi_decode_returns(raw).ok()?;
+            let out = *amounts.last()?;
+            if out.is_zero() {
+                return None;
+            }
+            let label = match via_label {
+                Some(mid) => format!("Uniswap v2 2-hop via {mid} · 0.3%"),
+                None => "Uniswap v2 · 0.3%".to_string(),
+            };
+            Some(QuoteCandidate {
+                protocol: "uniswap_v2".to_string(),
+                route_label: label,
+                amount_out_raw: out.to_string(),
+                gas_estimate: Some(if path.len() > 2 { 185_000 } else { 130_000 }),
+                fee_pips: Some(3000),
+                fee_is_dynamic: false,
+                pool_id: None,
+                hooks: None,
+                direct_route: DirectRouteSpec::V2Path {
+                    path_tokens: path.iter().map(|a| format!("{a:#x}")).collect(),
+                    wrap_input: *wrap_input,
+                    unwrap_output: *unwrap_output,
+                },
+            })
+        }
+    }
+}
+
+async fn execute_single_probe(
+    rpc: &ErpcClient,
+    chain_id: u64,
+    probe: QuoteProbe,
+) -> Option<QuoteCandidate> {
+    let raw = eth_call_raw(rpc, chain_id, probe.call.target, probe.call.callData.as_ref())
+        .await
+        .ok()?;
+    decode_probe_result(&probe.kind, &raw)
+}
+
+async fn execute_quote_probes(
+    rpc: &ErpcClient,
+    chain_id: u64,
+    probes: Vec<QuoteProbe>,
+) -> Vec<QuoteCandidate> {
+    if probes.is_empty() {
+        return Vec::new();
+    }
+
+    let calls: Vec<Call3> = probes.iter().map(|p| p.call.clone()).collect();
+    match execute_multicall3(rpc, chain_id, calls).await {
+        Ok(results) if results.len() == probes.len() => probes
+            .iter()
+            .zip(results.iter())
+            .filter_map(|(probe, res)| {
+                if !res.success {
+                    return None;
+                }
+                decode_probe_result(&probe.kind, res.returnData.as_ref())
+            })
+            .collect(),
+        Ok(_) | Err(_) => {
+            tracing::warn!(
+                chain_id,
+                count = probes.len(),
+                "Multicall3 quote batch failed; falling back to concurrent eth_call probes"
+            );
+            let mut tasks = Vec::with_capacity(probes.len());
+            for probe in probes {
+                let rpc_c = rpc.clone();
+                tasks.push(tokio::spawn(async move {
+                    execute_single_probe(&rpc_c, chain_id, probe).await
+                }));
+            }
+            let mut out = Vec::new();
+            for handle in tasks {
+                if let Ok(Some(cand)) = handle.await {
+                    out.push(cand);
+                }
+            }
+            out
+        }
+    }
 }
 
 async fn quote_v3_single(
@@ -775,136 +1092,21 @@ async fn quote_v3_single(
     wrap_input: bool,
     unwrap_output: bool,
 ) -> Option<QuoteCandidate> {
-    let fee_u24 = U24::try_from(fee).ok()?;
-    let call = quoteExactInputSingle_1Call {
-        params: QuoteExactInputSingleParamsV3 {
-            tokenIn: eff_in,
-            tokenOut: eff_out,
-            amountIn: amount_in,
-            fee: fee_u24,
-            sqrtPriceLimitX96: U160::ZERO,
-        },
-    };
-    let raw = eth_call_raw(rpc, cfg.chain_id, cfg.v3_quoter_v2, &call.abi_encode())
-        .await
-        .ok()?;
-    let ret = quoteExactInputSingle_1Call::abi_decode_returns(&raw).ok()?;
-    if ret.amountOut.is_zero() {
-        return None;
-    }
-
-    Some(QuoteCandidate {
-        protocol: "uniswap_v3".to_string(),
-        route_label: format!("Uniswap v3 · {}", format_fee_label(fee, false)),
-        amount_out_raw: ret.amountOut.to_string(),
-        gas_estimate: u64::try_from(ret.gasEstimate).ok(),
-        fee_pips: Some(fee),
-        fee_is_dynamic: false,
-        pool_id: None,
-        hooks: None,
-        direct_route: DirectRouteSpec::V3Path {
-            path_tokens: vec![format!("{eff_in:#x}"), format!("{eff_out:#x}")],
-            path_fees: vec![fee],
-            wrap_input,
-            unwrap_output,
-        },
-    })
-}
-
-async fn quote_v3_two_hop(
-    rpc: &ErpcClient,
-    cfg: &UniswapChainConfig,
-    eff_in: Address,
-    mid: Address,
-    mid_label: &str,
-    eff_out: Address,
-    fee1: u32,
-    fee2: u32,
-    amount_in: U256,
-    wrap_input: bool,
-    unwrap_output: bool,
-) -> Option<QuoteCandidate> {
-    let path = encode_v3_path(&[eff_in, mid, eff_out], &[fee1, fee2]).ok()?;
-    let call = quoteExactInputCall {
-        path,
-        amountIn: amount_in,
-    };
-    let raw = eth_call_raw(rpc, cfg.chain_id, cfg.v3_quoter_v2, &call.abi_encode())
-        .await
-        .ok()?;
-    let ret = quoteExactInputCall::abi_decode_returns(&raw).ok()?;
-    if ret.amountOut.is_zero() {
-        return None;
-    }
-
-    Some(QuoteCandidate {
-        protocol: "uniswap_v3".to_string(),
-        route_label: format!(
-            "Uniswap v3 2-hop via {mid_label} ({} + {})",
-            format_fee_label(fee1, false),
-            format_fee_label(fee2, false)
-        ),
-        amount_out_raw: ret.amountOut.to_string(),
-        gas_estimate: u64::try_from(ret.gasEstimate).ok(),
-        fee_pips: Some(fee1.saturating_add(fee2)),
-        fee_is_dynamic: false,
-        pool_id: None,
-        hooks: None,
-        direct_route: DirectRouteSpec::V3Path {
-            path_tokens: vec![
-                format!("{eff_in:#x}"),
-                format!("{mid:#x}"),
-                format!("{eff_out:#x}"),
-            ],
-            path_fees: vec![fee1, fee2],
-            wrap_input,
-            unwrap_output,
-        },
-    })
+    let probe = build_v3_single_probe(cfg, eff_in, eff_out, fee, amount_in, wrap_input, unwrap_output)?;
+    execute_single_probe(rpc, cfg.chain_id, probe).await
 }
 
 async fn quote_v2_path(
     rpc: &ErpcClient,
     cfg: &UniswapChainConfig,
     path: Vec<Address>,
-    via_label: Option<&str>,
+    via_label: Option<&'static str>,
     amount_in: U256,
     wrap_input: bool,
     unwrap_output: bool,
 ) -> Option<QuoteCandidate> {
-    let call = getAmountsOutCall {
-        amountIn: amount_in,
-        path: path.clone(),
-    };
-    let raw = eth_call_raw(rpc, cfg.chain_id, cfg.v2_router_02, &call.abi_encode())
-        .await
-        .ok()?;
-    let amounts = getAmountsOutCall::abi_decode_returns(&raw).ok()?;
-    let out = *amounts.last()?;
-    if out.is_zero() {
-        return None;
-    }
-
-    let label = match via_label {
-        Some(mid) => format!("Uniswap v2 2-hop via {mid} · 0.3%"),
-        None => "Uniswap v2 · 0.3%".to_string(),
-    };
-
-    Some(QuoteCandidate {
-        protocol: "uniswap_v2".to_string(),
-        route_label: label,
-        amount_out_raw: out.to_string(),
-        gas_estimate: Some(if path.len() > 2 { 185_000 } else { 130_000 }),
-        fee_pips: Some(3000),
-        fee_is_dynamic: false,
-        pool_id: None,
-        hooks: None,
-        direct_route: DirectRouteSpec::V2Path {
-            path_tokens: path.into_iter().map(|a| format!("{a:#x}")).collect(),
-            wrap_input,
-            unwrap_output,
-        },
-    })
+    let probe = build_v2_path_probe(cfg, path, via_label, amount_in, wrap_input, unwrap_output);
+    execute_single_probe(rpc, cfg.chain_id, probe).await
 }
 
 /// Quotes across all discovered Uniswap v4 pools (PositionManager.poolKeys + StateView + V4Quoter),
@@ -1013,26 +1215,16 @@ pub async fn quote_best_onchain(
         .await
         .unwrap_or_default();
 
-    // 3. Fan out quoting across V4, V3, and V2 concurrently
-    let mut tasks: Vec<tokio::task::JoinHandle<Option<QuoteCandidate>>> = Vec::new();
+    // 3. Batch V4, V3, and V2 quote probes into a single Multicall3.aggregate3 call
+    //    (with automatic fallback to concurrent eth_call probes if a node rejects the batch)
+    let mut probes: Vec<QuoteProbe> = Vec::new();
 
     for (pid, key, lp_fee, is_dyn) in resolved_v4 {
-        let rpc_c = rpc.clone();
-        let cfg_c = cfg.clone();
-        tasks.push(tokio::spawn(async move {
-            quote_v4_pool(
-                &rpc_c,
-                &cfg_c,
-                pid,
-                key,
-                lp_fee,
-                is_dyn,
-                token_in,
-                token_out,
-                amount_in,
-            )
-            .await
-        }));
+        if let Some(probe) = build_v4_probe(
+            &cfg, pid, key, lp_fee, is_dyn, token_in, token_out, amount_in,
+        ) {
+            probes.push(probe);
+        }
     }
 
     if !forced_is_v4 {
@@ -1044,21 +1236,17 @@ pub async fn quote_best_onchain(
             }
         }
         for fee in v3_fees {
-            let rpc_c = rpc.clone();
-            let cfg_c = cfg.clone();
-            tasks.push(tokio::spawn(async move {
-                quote_v3_single(
-                    &rpc_c,
-                    &cfg_c,
-                    eff_in,
-                    eff_out,
-                    fee,
-                    amount_in,
-                    wrap_input,
-                    unwrap_output,
-                )
-                .await
-            }));
+            if let Some(probe) = build_v3_single_probe(
+                &cfg,
+                eff_in,
+                eff_out,
+                fee,
+                amount_in,
+                wrap_input,
+                unwrap_output,
+            ) {
+                probes.push(probe);
+            }
         }
 
         // V3 2-hop via wrapped native or canonical stablecoin when neither side is that intermediary
@@ -1069,69 +1257,46 @@ pub async fn quote_best_onchain(
         for (mid, mid_label) in intermediates {
             if mid != eff_in && mid != eff_out {
                 for &(f1, f2) in &[(500, 500), (500, 3000), (3000, 500), (3000, 3000)] {
-                    let rpc_c = rpc.clone();
-                    let cfg_c = cfg.clone();
-                    tasks.push(tokio::spawn(async move {
-                        quote_v3_two_hop(
-                            &rpc_c,
-                            &cfg_c,
-                            eff_in,
-                            mid,
-                            mid_label,
-                            eff_out,
-                            f1,
-                            f2,
-                            amount_in,
-                            wrap_input,
-                            unwrap_output,
-                        )
-                        .await
-                    }));
+                    if let Some(probe) = build_v3_two_hop_probe(
+                        &cfg,
+                        eff_in,
+                        mid,
+                        mid_label,
+                        eff_out,
+                        f1,
+                        f2,
+                        amount_in,
+                        wrap_input,
+                        unwrap_output,
+                    ) {
+                        probes.push(probe);
+                    }
                 }
             }
         }
 
         // V2 direct & 2-hop via wrapped native
-        {
-            let rpc_c = rpc.clone();
-            let cfg_c = cfg.clone();
-            tasks.push(tokio::spawn(async move {
-                quote_v2_path(
-                    &rpc_c,
-                    &cfg_c,
-                    vec![eff_in, eff_out],
-                    None,
-                    amount_in,
-                    wrap_input,
-                    unwrap_output,
-                )
-                .await
-            }));
-        }
+        probes.push(build_v2_path_probe(
+            &cfg,
+            vec![eff_in, eff_out],
+            None,
+            amount_in,
+            wrap_input,
+            unwrap_output,
+        ));
         if cfg.wrapped_native != eff_in && cfg.wrapped_native != eff_out {
-            let rpc_c = rpc.clone();
-            let cfg_c = cfg.clone();
-            tasks.push(tokio::spawn(async move {
-                quote_v2_path(
-                    &rpc_c,
-                    &cfg_c,
-                    vec![eff_in, cfg_c.wrapped_native, eff_out],
-                    Some(cfg_c.native_symbol),
-                    amount_in,
-                    wrap_input,
-                    unwrap_output,
-                )
-                .await
-            }));
+            probes.push(build_v2_path_probe(
+                &cfg,
+                vec![eff_in, cfg.wrapped_native, eff_out],
+                Some(cfg.native_symbol),
+                amount_in,
+                wrap_input,
+                unwrap_output,
+            ));
         }
     }
 
-    let mut candidates = Vec::new();
-    for handle in tasks {
-        if let Ok(Some(cand)) = handle.await {
-            candidates.push(cand);
-        }
-    }
+    let mut candidates = execute_quote_probes(rpc, cfg.chain_id, probes).await;
 
     // Sort highest output first
     candidates.sort_by(|a, b| {

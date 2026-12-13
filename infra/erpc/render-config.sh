@@ -146,6 +146,19 @@ projects:
             backoffMaxDelay: 2s
             backoffFactor: 2
             jitter: 100ms
+      - architecture: evm
+        evm:
+          chainId: 42161
+        alias: arbitrum
+        failsafe:
+          timeout:
+            duration: 15s
+          retry:
+            maxAttempts: 3
+            delay: 250ms
+            backoffMaxDelay: 2s
+            backoffFactor: 2
+            jitter: 100ms
 EOF
 
 if [ -n "${ALCHEMY_API_KEY:-}" ] || [ -n "${DRPC_API_KEY:-}" ]; then
@@ -234,6 +247,14 @@ if [ -n "${HEDERA_CUSTOM_RPC_URL:-}" ]; then
           chainId: 295
 EOF
 fi
+if [ -n "${ARBITRUM_CUSTOM_RPC_URL:-}" ]; then
+  cat <<EOF >> "$CONFIG_TMP"
+      - id: arbitrum-custom
+        endpoint: ${ARBITRUM_CUSTOM_RPC_URL}
+        evm:
+          chainId: 42161
+EOF
+fi
 
 cat <<EOF >> "$CONFIG_TMP"
       # Base (8453)
@@ -265,16 +286,12 @@ cat <<EOF >> "$CONFIG_TMP"
           chainId: 4663
 
       # Ethereum Mainnet (1)
-      - id: eth-drpc-public
-        endpoint: https://eth.drpc.org
-        evm:
-          chainId: 1
       - id: eth-publicnode
         endpoint: https://ethereum-rpc.publicnode.com
         evm:
           chainId: 1
-      - id: eth-llamarpc
-        endpoint: https://eth.llamarpc.com
+      - id: eth-drpc-public
+        endpoint: https://eth.drpc.org
         evm:
           chainId: 1
       - id: eth-1rpc
@@ -283,20 +300,20 @@ cat <<EOF >> "$CONFIG_TMP"
           chainId: 1
 
       # BNB Smart Chain (56)
-      - id: bsc-drpc-public
-        endpoint: https://bsc.drpc.org
-        evm:
-          chainId: 56
       - id: bsc-publicnode
         endpoint: https://bsc-rpc.publicnode.com
+        evm:
+          chainId: 56
+      - id: bsc-drpc-public
+        endpoint: https://bsc.drpc.org
         evm:
           chainId: 56
       - id: bsc-official-public
         endpoint: https://bsc-dataseed.bnbchain.org
         evm:
           chainId: 56
-      - id: bsc-1rpc
-        endpoint: https://1rpc.io/bnb
+      - id: bsc-defibit-public
+        endpoint: https://bsc-dataseed1.defibit.io
         evm:
           chainId: 56
 
@@ -343,10 +360,24 @@ cat <<EOF >> "$CONFIG_TMP"
         endpoint: https://mainnet.hashio.io/api
         evm:
           chainId: 295
-      - id: hedera-thirdweb-public
-        endpoint: https://295.rpc.thirdweb.com
+
+      # Arbitrum One (42161)
+      - id: arbitrum-publicnode
+        endpoint: https://arbitrum-one-rpc.publicnode.com
         evm:
-          chainId: 295
+          chainId: 42161
+      - id: arbitrum-official-public
+        endpoint: https://arb1.arbitrum.io/rpc
+        evm:
+          chainId: 42161
+      - id: arbitrum-drpc-public
+        endpoint: https://arbitrum.drpc.org
+        evm:
+          chainId: 42161
+      - id: arbitrum-1rpc
+        endpoint: https://1rpc.io/arb
+        evm:
+          chainId: 42161
 EOF
 
 # The host directory is private. The unprivileged container user reads only the mounted file.

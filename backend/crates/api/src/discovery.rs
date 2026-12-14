@@ -255,7 +255,13 @@ pub fn build_openapi_spec(site_url: &str, x402_mode: &str) -> Value {
                 ],
                 "responses": {
                     "200": {
-                        "description": "Paginated list of tokenized stocks",
+                        "description": "Paginated list of tokenized stocks. Follow the Link header (rel=\"next\") or next_page field to request the next page; stop when has_more is false or Link/next_page is omitted.",
+                        "headers": {
+                            "Link": {
+                                "description": "RFC 8288 pagination header with rel=\"next\" pointing to the next page URL; omitted on the final page.",
+                                "schema": { "type": "string" }
+                            }
+                        },
                         "content": {
                             "application/json": {
                                 "schema": { "$ref": "#/components/schemas/StockListResponse" }
@@ -628,7 +634,7 @@ pub fn build_openapi_spec(site_url: &str, x402_mode: &str) -> Value {
                 },
                 "StockListResponse": {
                     "type": "object",
-                    "required": ["items", "total", "page", "limit", "total_pages", "has_more", "next_page"],
+                    "required": ["items", "total", "page", "limit", "total_pages", "has_more"],
                     "properties": {
                         "items": {
                             "type": "array",
@@ -640,7 +646,7 @@ pub fn build_openapi_spec(site_url: &str, x402_mode: &str) -> Value {
                         "limit": { "type": "integer", "description": "Maximum number of items returned per page." },
                         "total_pages": { "type": "integer", "description": "Total number of available pages; stop when page >= total_pages." },
                         "has_more": { "type": "boolean", "description": "True when additional pages are available; stop paginating when false." },
-                        "next_page": { "type": ["integer", "null"], "description": "Next 1-based page number to pass to the page query parameter, or null when on the last page." }
+                        "next_page": { "type": "integer", "minimum": 2, "description": "Next 1-based page number to pass to the page query parameter; omitted when on the final page." }
                     }
                 },
                 "StockDetailResponse": {

@@ -234,7 +234,7 @@ fn default_limit() -> usize {
 pub async fn get_stocks(
     State(state): State<AppState>,
     Query(params): Query<StocksQuery>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Response, ApiError> {
     let normalize = |value: &Option<String>| {
         value.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase)
     };
@@ -273,15 +273,25 @@ pub async fn get_stocks(
     let has_more = page < total_pages;
     let next_page = has_more.then_some(page + 1);
 
-    Ok(Json(serde_json::json!({
+    let mut payload = serde_json::json!({
         "total": total,
         "page": page,
         "limit": limit,
         "total_pages": total_pages,
         "has_more": has_more,
-        "next_page": next_page,
         "items": paged
-    })))
+    });
+    if let (Some(np), Some(obj)) = (next_page, payload.as_object_mut()) {
+        obj.insert("next_page".to_string(), serde_json::json!(np));
+    }
+
+    let mut resp = Json(payload).into_response();
+    if let Some(np) = next_page {
+        if let Ok(val) = format!("</api/v1/stocks?page={np}&limit={limit}>; rel=\"next\"").parse() {
+            resp.headers_mut().insert(axum::http::header::LINK, val);
+        }
+    }
+    Ok(resp)
 }
 
 #[derive(Debug, Serialize)]

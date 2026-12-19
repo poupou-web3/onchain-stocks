@@ -73,6 +73,7 @@ const PROXY_REQ_HEADERS = [
 const PROXY_RES_HEADERS = [
   'content-type',
   'cache-control',
+  'link',
   'access-control-allow-origin',
   'access-control-allow-methods',
   'access-control-allow-headers',
@@ -178,6 +179,9 @@ async function proxyToBackend(request: Request, env: WorkerEnv): Promise<Respons
   const country = extractCountry(request)
   if (country) {
     headers.set('cf-ipcountry', country)
+    headers.set('x-visitor-country', country)
+  } else {
+    headers.delete('x-visitor-country')
   }
   if (env.ORIGIN_SHARED_SECRET) {
     headers.set('x-origin-secret', env.ORIGIN_SHARED_SECRET)

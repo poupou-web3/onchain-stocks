@@ -61,6 +61,7 @@ export function getServerApiHeaders(extra: Record<string, string> = {}): Record<
     }
     if (visitor?.country) {
       headers['cf-ipcountry'] = visitor.country
+      headers['x-visitor-country'] = visitor.country
     }
     if (visitor?.userAgent) {
       headers['user-agent'] = visitor.userAgent

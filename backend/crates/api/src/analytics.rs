@@ -319,11 +319,7 @@ pub async fn analytics_middleware(
     let dt = format!("{:04}-{:02}-{:02}", now.year(), now.month(), now.day());
     let caller_kind = classify_caller(&route, &headers);
     let (ticker, chain) = extract_entity_tags(&path, &query);
-    let country = headers
-        .get("cf-ipcountry")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.trim().to_uppercase())
-        .filter(|s| s.len() == 2 && s != "XX");
+    let country = extract_country(&headers);
     let ip = headers
         .get("cf-connecting-ip")
         .and_then(|v| v.to_str().ok())
@@ -359,6 +355,15 @@ pub async fn analytics_middleware(
 
     state.analytics.record(event).await;
     response
+}
+
+fn extract_country(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-visitor-country")
+        .or_else(|| headers.get("cf-ipcountry"))
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_uppercase())
+        .filter(|s| s.len() == 2 && s != "XX")
 }
 
 fn is_crawler_user_agent(ua: &str) -> bool {
@@ -509,5 +514,23 @@ mod tests {
 
         h.insert("user-agent", HeaderValue::from_static("ChatGPT-User/1.0"));
         assert_eq!(classify_caller("/api/v1/stocks", &h), "web_ssr_bot");
+    }
+
+    #[test]
+    fn extracts_country_preferring_visitor_header() {
+        let mut h = HeaderMap::new();
+        assert_eq!(extract_country(&h), None);
+
+        h.insert("cf-ipcountry", HeaderValue::from_static("us"));
+        assert_eq!(extract_country(&h), Some("US".into()));
+
+        h.insert("x-visitor-country", HeaderValue::from_static("fr"));
+        assert_eq!(extract_country(&h), Some("FR".into()));
+
+        h.insert("x-visitor-country", HeaderValue::from_static("XX"));
+        assert_eq!(extract_country(&h), None);
+
+        h.insert("x-visitor-country", HeaderValue::from_static("invalid"));
+        assert_eq!(extract_country(&h), None);
     }
 }

@@ -56,6 +56,7 @@ const PROXY_RES_HEADERS = [
   'mcp-session-id',
   'mcp-protocol-version',
   'cache-control',
+  'link',
 ]
 
 async function readBoundedBody(request, maxBytes) {

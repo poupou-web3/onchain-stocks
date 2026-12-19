@@ -159,11 +159,13 @@ rm -f /tmp/pubsub-sa.json
    Browse to `http://127.0.0.1:8000`, create your admin account, and immediately set **Settings → Instance's Domain** to `https://ops-coolify.0nchain.dev`.
 2. **Server → Proxy → Configuration:** merge the flags from [`traefik-proxy.yaml`](./traefik-proxy.yaml) (internal Prometheus metrics on `:8082` + trusted Docker bridge forwarded headers), then restart the proxy.
 3. **Create Coolify Resource 1 — `platform` (Docker Compose from public Git repo):**
-   - Compose path: `/infra/coolify/platform.compose.yml`
+   - Base Directory: `/`, Compose path: `/infra/coolify/platform.compose.yml`
+   - Turn **ON** **Preserve Repository During Deployment** (required for bind-mounted `render-config.sh`).
    - Env vars: `TUNNEL_TOKEN` (required), optional `ALCHEMY_API_KEY`, `DRPC_API_KEY`, `*_CUSTOM_RPC_URL`.
    - Deploy it — your tunnel comes online and `https://ops-coolify.0nchain.dev` is now live behind Cloudflare Access!
 4. **Create Coolify Resource 2 — `monitoring` (Docker Compose from public Git repo):**
-   - Compose path: `/infra/monitoring/docker-compose.yml`
+   - Base Directory: `/`, Compose path: `/infra/monitoring/docker-compose.yml`
+   - Turn **ON** **Preserve Repository During Deployment** (required for bind-mounted Prometheus/Loki/Alloy/Blackbox/Grafana configs).
    - Env vars: `GRAFANA_DOMAIN=ops-grafana.0nchain.dev`, `GRAFANA_ADMIN_USER=admin`, `GRAFANA_ADMIN_PASSWORD=<strong-random>`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `SITE_URL=https://stocks.0nchain.dev`.
    - Open `https://ops-grafana.0nchain.dev` and confirm all 5 dashboards load + test Telegram contact point.
 5. **Create Coolify Resource 3 — `stockchain-api` (Standalone Docker Image App — enables rolling updates!):**
@@ -206,6 +208,7 @@ rm -f /tmp/pubsub-sa.json
    - In **Keys & Tokens / S3 Storages**, add a free **Cloudflare R2** bucket (or GCS via S3 interoperability).
    - Under **Settings → Backup**, enable daily backup of Coolify's internal DB & config (retains 7–14 backups).
 8. **Create Coolify API Token:**
+   - First enable **Settings → Advanced → API Access** (`ON`).
    - **Keys & Tokens → API Tokens** → create token with `deploy` + `read` + `write` permissions → save as GitHub Secret `COOLIFY_API_TOKEN`.
 9. **Add external dead-man's switch:**
    - Configure a free monitor (BetterStack / UptimeRobot / Healthchecks.io) checking `https://stocks.0nchain.dev/readyz` every 1–5 min, alerting your Telegram. (In-server monitoring cannot alert if the CX23 itself loses power/network.)

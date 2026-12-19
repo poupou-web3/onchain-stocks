@@ -3,6 +3,7 @@
 # Coolify configuration:
 #   - Base Directory: /
 #   - Docker Compose Location: /infra/coolify/platform.compose.yml
+#   - Preserve Repository During Deployment: ON
 #   - Required env vars in Coolify: TUNNEL_TOKEN
 #   - Optional env vars in Coolify: ALCHEMY_API_KEY, DRPC_API_KEY, *_CUSTOM_RPC_URL, ERPC_LOG_LEVEL
 
@@ -40,7 +41,7 @@ services:
         chmod 755 /out
         chmod 644 /out/erpc.yaml
     volumes:
-      - ../erpc/render-config.sh:/render-config.sh:ro
+      - ./infra/erpc/render-config.sh:/render-config.sh:ro
       - erpc_config:/out
     environment:
       ERPC_LOG_LEVEL: ${ERPC_LOG_LEVEL:-info}

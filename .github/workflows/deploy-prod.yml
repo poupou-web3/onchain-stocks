@@ -11,11 +11,9 @@ concurrency:
 
 permissions:
   contents: read
-  id-token: write
+  packages: write
 
 env:
-  GCP_REGION: europe-west1
-  AR_REPO: stockchain
   SITE_URL: https://stocks.0nchain.dev
 
 jobs:
@@ -40,141 +38,178 @@ jobs:
           pnpm typecheck
           pnpm test
 
-  deploy:
+  build:
     needs: verify
     runs-on: ubuntu-latest
+    outputs:
+      image_prefix: ${{ steps.meta.outputs.image_prefix }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
-      - id: auth
-        uses: google-github-actions/auth@v2
-        with:
-          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
-          service_account: ${{ secrets.GCP_DEPLOYER_SA }}
-
-      - uses: google-github-actions/setup-gcloud@v2
-        with:
-          project_id: ${{ secrets.GCP_PROJECT_ID }}
-
-      - name: Mask GCP project number
-        env:
-          WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+      - id: meta
         run: |
-          project_num="$(printf '%s' "${WIF_PROVIDER}" | sed -nE 's#^projects/([0-9]+)/.*#\1#p')"
-          if [ -n "${project_num}" ]; then
-            echo "::add-mask::${project_num}"
-          fi
+          prefix="ghcr.io/$(printf '%s' "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          echo "image_prefix=${prefix}" >> "${GITHUB_OUTPUT}"
 
-      - name: Configure Docker for Artifact Registry
-        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: docker/setup-buildx-action@v3
 
-      - name: Build and push backend image
+      - name: Build and push API image (runtime-api)
         uses: docker/build-push-action@v6
         with:
           context: ./backend
           file: ./backend/Dockerfile
+          target: runtime-api
           platforms: linux/amd64
           push: true
           tags: |
-            ${{ env.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/backend:${{ github.sha }}
-            ${{ env.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/backend:prod
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            ${{ steps.meta.outputs.image_prefix }}/backend:${{ github.sha }}
+            ${{ steps.meta.outputs.image_prefix }}/backend:prod
+          cache-from: type=gha,scope=backend-api
+          cache-to: type=gha,mode=max,scope=backend-api
 
-      - name: Run database migrations job
+      - name: Build and push Indexer image (runtime-indexer)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          target: runtime-indexer
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image_prefix }}/indexer:${{ github.sha }}
+            ${{ steps.meta.outputs.image_prefix }}/indexer:prod
+          cache-from: type=gha,scope=backend-indexer
+          cache-to: type=gha,mode=max,scope=backend-indexer
+
+  migrate:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run SQLx database migrations against Supabase
         env:
-          IMAGE: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/backend:${{ github.sha }}
-          RUNTIME_SA: ${{ secrets.GCP_RUNTIME_SA }}
+          IMAGE: ${{ needs.build.outputs.image_prefix }}/indexer:${{ github.sha }}
+          DATABASE_URL: ${{ secrets.SUPABASE_DATABASE_URL_SESSION }}
         run: |
-          gcloud run jobs deploy db-migrate \
-            --image="${IMAGE}" \
-            --region="${GCP_REGION}" \
-            --service-account="${RUNTIME_SA}" \
-            --cpu=1 --memory=512Mi \
-            --max-retries=1 \
-            --task-timeout=300s \
-            --command=/usr/local/bin/indexer \
-            --args=migrate \
-            --set-env-vars="LOG_FORMAT=json,RUST_LOG=info,DB_MAX_CONNECTIONS=2,ERPC_BASE_URL=none" \
-            --set-secrets="DATABASE_URL=supabase-database-url-session:latest" \
-            --quiet
-          gcloud run jobs execute db-migrate --region="${GCP_REGION}" --wait
+          set -euo pipefail
+          [ -n "${DATABASE_URL}" ] || { echo "Missing SUPABASE_DATABASE_URL_SESSION secret" >&2; exit 1; }
+          docker run --rm \
+            --entrypoint /usr/local/bin/indexer \
+            -e DATABASE_URL="${DATABASE_URL}" \
+            -e LOG_FORMAT=json \
+            -e RUST_LOG=info \
+            -e DB_MAX_CONNECTIONS=2 \
+            -e ERPC_BASE_URL=none \
+            "${IMAGE}" migrate
 
-      - name: Deploy consolidated always-on Cloud Run service
+  deploy-hetzner:
+    needs: migrate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rolling deploy API & Indexer via Coolify API
         env:
-          IMAGE: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/backend:${{ github.sha }}
-          RUNTIME_SA: ${{ secrets.GCP_RUNTIME_SA }}
-          PUBSUB_TOPIC: ${{ secrets.GCP_PUBSUB_TOPIC }}
-          TREASURY_ADDRESS: ${{ secrets.TREASURY_ADDRESS }}
-          LOG_LEVEL: ${{ vars.RUST_LOG_LEVEL || 'info' }}
-          MIN_INSTANCES: ${{ vars.API_MIN_INSTANCES || '1' }}
+          COOLIFY_DOMAIN: ${{ secrets.COOLIFY_DOMAIN }}
+          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+          COOLIFY_API_UUID: ${{ secrets.COOLIFY_API_UUID }}
+          COOLIFY_INDEXER_UUID: ${{ secrets.COOLIFY_INDEXER_UUID }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          IMAGE_TAG: ${{ github.sha }}
         run: |
           set -euo pipefail
 
-          existing_url="$(gcloud run services describe stockchain-api --region="${GCP_REGION}" --format='value(status.url)' 2>/dev/null || true)"
-          if [ -n "${existing_url}" ]; then
-            echo "::add-mask::${existing_url}"
-          fi
+          for var_name in COOLIFY_DOMAIN COOLIFY_API_TOKEN COOLIFY_API_UUID COOLIFY_INDEXER_UUID; do
+            val="${!var_name:-}"
+            [ -n "${val}" ] || { echo "Missing required secret: ${var_name}" >&2; exit 1; }
+            echo "::add-mask::${val}"
+          done
 
-          gcloud run deploy stockchain-api \
-            --image="${IMAGE}" \
-            --region="${GCP_REGION}" \
-            --service-account="${RUNTIME_SA}" \
-            --allow-unauthenticated \
-            --cpu=1 --memory=256Mi --cpu-boost \
-            --concurrency=80 --min-instances="${MIN_INSTANCES}" --max-instances=2 --timeout=30s \
-            --set-env-vars="SERVICE_MODE=all,SITE_URL=${SITE_URL},TRUST_PROXY=true,ENABLE_BACKGROUND_SYNC=false,SKIP_MIGRATIONS=true,DB_MAX_CONNECTIONS=5,ERPC_BASE_URL=none,LOG_FORMAT=json,RUST_LOG=${LOG_LEVEL},PUBSUB_TOPIC=${PUBSUB_TOPIC},SWAP_FEE_BPS=1,SWAP_FEE_RECIPIENT=${TREASURY_ADDRESS},X402_MODE=enforced,X402_PAY_TO=${TREASURY_ADDRESS}" \
-            --set-secrets="DATABASE_URL=supabase-database-url-session:latest,ORIGIN_SHARED_SECRET=origin-shared-secret:latest,TURNSTILE_SECRET_KEY=turnstile-secret-key:latest,UNISWAP_API_KEY=uniswap-api-key:latest" \
-            --quiet 2>&1 | sed -E 's#https://[^[:space:]]+\.run\.app#https://***.run.app#g'
+          coolify_curl() {
+            local method="$1"
+            local path="$2"
+            local body="${3:-}"
+            local -a headers=(
+              -H "Authorization: Bearer ${COOLIFY_API_TOKEN}"
+              -H "Accept: application/json"
+              -H "Content-Type: application/json"
+            )
+            if [ -n "${CF_ACCESS_CLIENT_ID:-}" ] && [ -n "${CF_ACCESS_CLIENT_SECRET:-}" ]; then
+              headers+=(
+                -H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}"
+                -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}"
+              )
+            fi
+            if [ -n "${body}" ]; then
+              curl --silent --show-error --fail-with-body -X "${method}" "${headers[@]}" \
+                --data "${body}" "https://${COOLIFY_DOMAIN}/api/v1${path}"
+            else
+              curl --silent --show-error --fail-with-body -X "${method}" "${headers[@]}" \
+                "https://${COOLIFY_DOMAIN}/api/v1${path}"
+            fi
+          }
 
-      - name: Update scheduled indexer Cloud Run Jobs
-        env:
-          IMAGE: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.AR_REPO }}/backend:${{ github.sha }}
-          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
-          REGION: ${{ env.GCP_REGION }}
-          RUNTIME_SA: ${{ secrets.GCP_RUNTIME_SA }}
-          SCHEDULER_SA: ${{ secrets.GCP_SCHEDULER_SA }}
-          LOG_LEVEL: ${{ vars.RUST_LOG_LEVEL || 'info' }}
-        run: |
-          gcloud run jobs deploy indexer-dex \
-            --image="${IMAGE}" \
-            --region="${GCP_REGION}" \
-            --service-account="${RUNTIME_SA}" \
-            --cpu=1 --memory=512Mi --max-retries=1 --task-timeout=600s \
-            --command=/usr/local/bin/indexer \
-            --args=sync-dex \
-            --set-env-vars="LOG_FORMAT=json,RUST_LOG=${LOG_LEVEL},SKIP_MIGRATIONS=true,DB_MAX_CONNECTIONS=2,ERPC_BASE_URL=none" \
-            --set-secrets="DATABASE_URL=supabase-database-url-session:latest" \
-            --quiet
+          deploy_and_wait() {
+            local label="$1"
+            local uuid="$2"
 
-          gcloud run jobs deploy indexer-snapshots \
-            --image="${IMAGE}" \
-            --region="${GCP_REGION}" \
-            --service-account="${RUNTIME_SA}" \
-            --cpu=1 --memory=512Mi --max-retries=1 --task-timeout=300s \
-            --command=/usr/local/bin/indexer \
-            --args=sync-snapshots \
-            --set-env-vars="LOG_FORMAT=json,RUST_LOG=${LOG_LEVEL},SKIP_MIGRATIONS=true,DB_MAX_CONNECTIONS=2,ERPC_BASE_URL=none" \
-            --set-secrets="DATABASE_URL=supabase-database-url-session:latest" \
-            --quiet
+            echo "==> Updating ${label} image tag to ${IMAGE_TAG}"
+            coolify_curl PATCH "/applications/${uuid}" "{\"docker_registry_image_tag\":\"${IMAGE_TAG}\"}" >/dev/null
 
-          gcloud run jobs deploy indexer-maintenance \
-            --image="${IMAGE}" \
-            --region="${GCP_REGION}" \
-            --service-account="${RUNTIME_SA}" \
-            --cpu=1 --memory=512Mi --max-retries=1 --task-timeout=900s \
-            --command=/usr/local/bin/indexer \
-            --args=sync-maintenance,--keep-days,45 \
-            --set-env-vars="LOG_FORMAT=json,RUST_LOG=${LOG_LEVEL},SKIP_MIGRATIONS=true,DB_MAX_CONNECTIONS=2,ERPC_BASE_URL=none" \
-            --set-secrets="DATABASE_URL=supabase-database-url-session:latest" \
-            --quiet
+            echo "==> Triggering Coolify rolling deployment for ${label}"
+            local deploy_resp deploy_uuid
+            deploy_resp="$(coolify_curl POST "/deploy?uuid=${uuid}&force=false")"
+            deploy_uuid="$(printf '%s' "${deploy_resp}" | jq -r '.deployments[0].deployment_uuid // .deployment_uuid // empty')"
+            if [ -z "${deploy_uuid}" ]; then
+              echo "Failed to parse deployment_uuid for ${label}" >&2
+              exit 1
+            fi
 
-          chmod +x infra/gcp/setup-schedulers.sh
-          ./infra/gcp/setup-schedulers.sh
+            local attempt status
+            for attempt in $(seq 1 60); do
+              status="$(coolify_curl GET "/deployments/${deploy_uuid}" | jq -r '.status // empty')"
+              echo "    [${label}] attempt ${attempt}/60 status=${status:-unknown}"
+              case "${status}" in
+                finished)
+                  echo "==> ${label} deployment finished cleanly!"
+                  return 0
+                  ;;
+                failed|cancelled|cancelled-by-user|error)
+                  echo "Error: ${label} deployment ended with status=${status}" >&2
+                  return 1
+                  ;;
+              esac
+              sleep 5
+            done
+
+            echo "Error: timed out waiting for ${label} deployment ${deploy_uuid}" >&2
+            return 1
+          }
+
+          deploy_and_wait "stockchain-api" "${COOLIFY_API_UUID}"
+          deploy_and_wait "stockchain-indexer" "${COOLIFY_INDEXER_UUID}"
+
+  deploy-worker:
+    needs: deploy-hetzner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v6
         with:
@@ -187,16 +222,17 @@ jobs:
           BUILD_TARGET: cloudflare
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ORIGIN_API_HOSTNAME: ${{ secrets.ORIGIN_API_HOSTNAME }}
           ORIGIN_SHARED_SECRET: ${{ secrets.ORIGIN_SHARED_SECRET }}
           VITE_SITE_URL: ${{ env.SITE_URL }}
           VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
           VITE_CF_WEB_ANALYTICS_TOKEN: ${{ vars.CF_WEB_ANALYTICS_TOKEN }}
         run: |
           set -euo pipefail
-
-          API_URL="$(gcloud run services describe stockchain-api --region="${GCP_REGION}" --format='value(status.url)')"
-          [ -n "${API_URL}" ] || { echo "Missing Cloud Run service URL" >&2; exit 1; }
-          echo "::add-mask::${API_URL}"
+          [ -n "${ORIGIN_API_HOSTNAME}" ] || { echo "Missing ORIGIN_API_HOSTNAME secret" >&2; exit 1; }
+          echo "::add-mask::${ORIGIN_API_HOSTNAME}"
+          API_URL="https://${ORIGIN_API_HOSTNAME#https://}"
+          API_URL="${API_URL%/}"
 
           pnpm install --frozen-lockfile
           pnpm build:cf
@@ -213,7 +249,7 @@ jobs:
           }))' | pnpm exec wrangler secret bulk
 
   smoke-test:
-    needs: deploy
+    needs: deploy-worker
     runs-on: ubuntu-latest
     steps:
       - name: Smoke test production origin
@@ -227,3 +263,44 @@ jobs:
           curl --silent --show-error --fail "${SITE_URL}/trade" >/dev/null
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST "${SITE_URL}/api/v1/admin/sync")" = "404"
           echo "All production smoke checks passed!"
+
+  notify:
+    needs: [verify, build, migrate, deploy-hetzner, deploy-worker, smoke-test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send Telegram deploy notification
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          VERIFY_RES: ${{ needs.verify.result }}
+          BUILD_RES: ${{ needs.build.result }}
+          MIGRATE_RES: ${{ needs.migrate.result }}
+          HETZNER_RES: ${{ needs.deploy-hetzner.result }}
+          WORKER_RES: ${{ needs.deploy-worker.result }}
+          SMOKE_RES: ${{ needs.smoke-test.result }}
+          SHA: ${{ github.sha }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ]; then
+            echo "Telegram secrets not configured; skipping deploy notification."
+            exit 0
+          fi
+
+          if [ "${SMOKE_RES}" = "success" ]; then
+            HEADER="<b>DEPLOY SUCCEEDED</b>"
+          else
+            HEADER="<b>DEPLOY FAILED</b>"
+          fi
+          SHORT_SHA="${SHA:0:7}"
+          TEXT="$(printf '%s\nCommit: <code>%s</code> by %s\nverify: %s | build: %s | migrate: %s\nhetzner: %s | worker: %s | smoke: %s\n<a href="%s">View workflow run</a>' \
+            "${HEADER}" "${SHORT_SHA}" "${ACTOR}" "${VERIFY_RES}" "${BUILD_RES}" "${MIGRATE_RES}" "${HETZNER_RES}" "${WORKER_RES}" "${SMOKE_RES}" "${RUN_URL}")"
+
+          curl --silent --show-error --max-time 10 \
+            -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "parse_mode=HTML" \
+            --data-urlencode "disable_web_page_preview=true" \
+            --data-urlencode "text=${TEXT}" >/dev/null || echo "Warning: Telegram notification failed"

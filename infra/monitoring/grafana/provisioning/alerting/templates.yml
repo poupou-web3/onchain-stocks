@@ -1,0 +1,16 @@
+apiVersion: 1
+
+templates:
+  - orgId: 1
+    name: stockchain-telegram
+    template: |
+      {{ define "stockchain.telegram" -}}
+      {{ if eq .Status "firing" }}<b>FIRING ({{ len .Alerts.Firing }})</b>{{ else }}<b>RESOLVED ({{ len .Alerts.Resolved }})</b>{{ end }}
+      {{ range .Alerts -}}
+      <b>{{ .Labels.alertname }}</b> [{{ if .Labels.severity }}{{ .Labels.severity }}{{ else }}info{{ end }}]
+      {{ if .Annotations.summary }}{{ .Annotations.summary }}{{ end }}
+      {{ if .Annotations.description }}<i>{{ .Annotations.description }}</i>{{ end }}
+      {{ if .ValueString }}Value: <code>{{ .ValueString }}</code>{{ end }}
+      {{ if .DashboardURL }}<a href="{{ .DashboardURL }}">Open Dashboard</a>{{ end }}
+      {{ end -}}
+      {{- end }}

@@ -187,8 +187,12 @@ impl TurnstileService {
         })?;
 
         if body.success {
+            metrics::counter!("stockchain_turnstile_verifications_total", "result" => "ok")
+                .increment(1);
             Ok(())
         } else {
+            metrics::counter!("stockchain_turnstile_verifications_total", "result" => "failed")
+                .increment(1);
             warn!(codes = ?body.error_codes, "Cloudflare Turnstile verification rejected");
             Err("Human verification challenge failed or expired".to_string())
         }
@@ -343,6 +347,8 @@ pub async fn require_turnstile_session(
         }
     }
 
+    metrics::counter!("stockchain_turnstile_verifications_total", "result" => "session_rejected")
+        .increment(1);
     (
         StatusCode::FORBIDDEN,
         Json(json!({

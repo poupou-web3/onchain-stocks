@@ -4,6 +4,7 @@ use api::discovery;
 use api::handlers;
 use api::hedera_ledger::{self, HederaLedgerClient, HederaLedgerConfig};
 use api::mcp;
+use api::metrics as api_metrics;
 use api::state::AppState;
 use api::turnstile::{self, TurnstileService};
 use api::uniswap_handlers;
@@ -193,12 +194,39 @@ async fn shutdown_signal() {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--healthcheck") {
+        let port: u16 = std::env::var("PORT")
+            .or_else(|_| std::env::var("API_PORT"))
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(8080);
+        let healthy = match reqwest::Client::builder()
+            .timeout(Duration::from_secs(4))
+            .build()
+        {
+            Ok(client) => matches!(
+                client
+                    .get(format!("http://127.0.0.1:{port}/readyz"))
+                    .send()
+                    .await,
+                Ok(resp) if resp.status().is_success()
+            ),
+            Err(_) => false,
+        };
+        std::process::exit(if healthy { 0 } else { 1 });
+    }
+
     let _ = dotenvy::dotenv();
     let _ = dotenvy::from_filename("../.env");
 
     init_tracing();
 
     let service_mode = ServiceMode::from_env();
+    let metrics_handle = api_metrics::init_metrics(service_mode.as_str())?;
+    let metrics_port: u16 = std::env::var("METRICS_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(9091);
     let db_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
         "postgres://stocks:stocks_dev_password@localhost:5439/tokenized_stocks".to_string()
     });
@@ -532,6 +560,7 @@ async fn main() -> anyhow::Result<()> {
 
     let app = app
         .route_layer(middleware::from_fn(cache_control_middleware))
+        .route_layer(middleware::from_fn(api_metrics::http_metrics_middleware))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             analytics::analytics_middleware,
@@ -545,15 +574,36 @@ async fn main() -> anyhow::Result<()> {
         .layer(cors)
         .with_state(state);
 
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
+    let metrics_task = (metrics_port > 0).then(|| {
+        let mut rx = shutdown_tx.subscribe();
+        api_metrics::spawn_metrics_server(metrics_port, metrics_handle, pool.clone(), async move {
+            let _ = rx.wait_for(|v| *v).await;
+        })
+    });
+
+    let signal_tx = shutdown_tx.clone();
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        let _ = signal_tx.send(true);
+    });
+
     let addr: SocketAddr = format!("{host}:{port}").parse()?;
-    info!(%addr, service_mode = service_mode.as_str(), "Tokenized Stocks Rust API listening");
+    info!(%addr, service_mode = service_mode.as_str(), metrics_port, "Tokenized Stocks Rust API listening");
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal())
+    .with_graceful_shutdown(async move {
+        let _ = shutdown_rx.wait_for(|v| *v).await;
+    })
     .await?;
+
+    let _ = shutdown_tx.send(true);
+    if let Some(task) = metrics_task {
+        let _ = task.await;
+    }
 
     analytics.flush().await;
     Ok(())

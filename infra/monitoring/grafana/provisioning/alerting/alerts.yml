@@ -1,0 +1,441 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: host_resources
+    folder: Stocks 0nchain
+    interval: 1m
+    rules:
+      - uid: sc_host_cpu_high
+        title: Host CPU > 85%
+        condition: C
+        for: 5m
+        noDataState: NoData
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "Hetzner CX23 CPU usage above 85% for 5m"
+          description: "Check container CPU panel in Grafana."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)'
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [85], type: gt }
+              refId: C
+
+      - uid: sc_host_ram_high
+        title: Host RAM > 85%
+        condition: C
+        for: 5m
+        noDataState: NoData
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "Hetzner CX23 RAM usage above 85% for 5m"
+          description: "CX23 has 4 GB RAM total; inspect cAdvisor memory limits."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: '(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100'
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [85], type: gt }
+              refId: C
+
+      - uid: sc_host_disk_warn
+        title: Root Disk > 75%
+        condition: C
+        for: 5m
+        noDataState: NoData
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "Hetzner CX23 root disk usage above 75%"
+          description: "CX23 has 40 GB NVMe; verify Docker/Prometheus/Loki pruning."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: '(1 - (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"})) * 100'
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [75], type: gt }
+              refId: C
+
+      - uid: sc_host_disk_crit
+        title: Root Disk > 85%
+        condition: C
+        for: 2m
+        noDataState: NoData
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "CRITICAL: Hetzner CX23 root disk above 85%"
+          description: "Run docker image prune or check Loki/Prometheus storage immediately."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: '(1 - (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"})) * 100'
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [85], type: gt }
+              refId: C
+
+      - uid: sc_host_swap_high
+        title: Host Swap > 50%
+        condition: C
+        for: 10m
+        noDataState: NoData
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "Swap usage exceeded 50% for 10m"
+          description: "Sustained swap usage indicates memory pressure on CX23."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: '(1 - (node_memory_SwapFree_bytes / clamp_min(node_memory_SwapTotal_bytes, 1))) * 100'
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [50], type: gt }
+              refId: C
+
+  - orgId: 1
+    name: api_and_edge
+    folder: Stocks 0nchain
+    interval: 1m
+    rules:
+      - uid: sc_api_down
+        title: stockchain-api Target Down
+        condition: C
+        for: 1m
+        noDataState: Alerting
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "stockchain-api metrics target is down or missing"
+          description: "No healthy stockchain-api container is discovered on the coolify network."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 180, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: 'max(up{job="stockchain-api"}) or vector(0)'
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [1], type: lt }
+              refId: C
+
+      - uid: sc_blackbox_fail
+        title: Public Synthetic Probe Failed
+        condition: C
+        for: 2m
+        noDataState: Alerting
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "One or more public https://stocks.0nchain.dev endpoints failed probe"
+          description: "Check Blackbox panel in API & Edge dashboard and Cloudflare status."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 180, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: 'min(probe_success{job="blackbox-http"})'
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [1], type: lt }
+              refId: C
+
+      - uid: sc_api_5xx_rate
+        title: API 5xx Error Rate > 2%
+        condition: C
+        for: 3m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "stockchain-api 5xx error rate exceeded 2%"
+          description: "Inspect API & Edge RED dashboard and Loki logs."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: '(sum(rate(http_requests_total{status_class="5xx"}[5m])) or vector(0)) / clamp_min(sum(rate(http_requests_total[5m])), 0.01) * 100'
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [2], type: gt }
+              refId: C
+
+      - uid: sc_api_p95_high
+        title: API p95 Latency > 1.5s
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "stockchain-api p95 request latency above 1.5s"
+          description: "Check route breakdown, Supabase pool, and eRPC upstream latency."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: 'histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))'
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [1.5], type: gt }
+              refId: C
+
+      - uid: sc_tunnel_ha_low
+        title: Cloudflare Tunnel HA Connections < 2
+        condition: C
+        for: 2m
+        noDataState: Alerting
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "cloudflared has fewer than 2 HA edge connections"
+          description: "Normal steady state is 4 connections to Cloudflare edge."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 180, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: 'min(cloudflared_tunnel_ha_connections)'
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [2], type: lt }
+              refId: C
+
+      - uid: sc_tls_expiry_soon
+        title: TLS Certificate Expiring < 14d
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "A probed TLS certificate expires in less than 14 days"
+          description: "Check Cloudflare Universal SSL renewal status."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: 'min((probe_ssl_earliest_cert_expiry - time()) / 86400)'
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [14], type: lt }
+              refId: C
+
+  - orgId: 1
+    name: data_and_dependencies
+    folder: Stocks 0nchain
+    interval: 1m
+    rules:
+      - uid: sc_db_pool_exhausted
+        title: DB Pool Saturated (0 idle connections)
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "stockchain-api SQLx pool has 0 idle connections"
+          description: "Check slow queries on Supabase or DB_MAX_CONNECTIONS sizing."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: 'max(stockchain_db_pool_connections{state="idle"} and on (instance) (stockchain_db_pool_connections{state="total"} > 0))'
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [1], type: lt }
+              refId: C
+
+      - uid: sc_indexer_failed
+        title: Indexer Cron Job Failed
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "A scheduled supercronic indexer job failed in the last 30m"
+          description: "Check Indexer/eRPC/PubSub dashboard and Loki logs for stockchain-indexer."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: 'sum(increase(supercronic_failed_executions[30m])) or vector(0)'
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [0], type: gt }
+              refId: C
+
+      - uid: sc_pubsub_errors
+        title: GCP Pub/Sub Publish/Auth Errors
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pub/Sub analytics publisher recorded auth or publish errors in last 15m"
+          description: "Verify GCP_SERVICE_ACCOUNT_JSON_B64 and Pub/Sub topic IAM binding."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: 'sum(increase(stockchain_pubsub_events_total{result=~"auth_error|publish_error"}[15m])) or vector(0)'
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [0], type: gt }
+              refId: C

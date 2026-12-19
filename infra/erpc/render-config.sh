@@ -9,9 +9,14 @@ if [ -f "$ROOT_DIR/.env" ]; then
   set +a
 fi
 
-CONFIG_DIR="$ROOT_DIR/infra/erpc/.generated"
+if [ -n "${ERPC_CONFIG_OUT:-}" ]; then
+  CONFIG_PATH="$ERPC_CONFIG_OUT"
+  CONFIG_DIR="$(dirname "$CONFIG_PATH")"
+else
+  CONFIG_DIR="$ROOT_DIR/infra/erpc/.generated"
+  CONFIG_PATH="$CONFIG_DIR/erpc.yaml"
+fi
 mkdir -p -m 700 "$CONFIG_DIR"
-CONFIG_PATH="$CONFIG_DIR/erpc.yaml"
 CONFIG_TMP=$(mktemp "$CONFIG_PATH.XXXXXX")
 trap 'rm -f -- "$CONFIG_TMP"' EXIT
 
@@ -32,6 +37,10 @@ database:
     connectors:
       - id: memory-cache
         driver: memory
+        memory:
+          maxItems: ${ERPC_CACHE_MAX_ITEMS:-25000}
+          maxTotalSize: "${ERPC_CACHE_MAX_TOTAL_SIZE:-64MB}"
+          emitMetrics: true
     policies:
       - connector: memory-cache
         finality: finalized

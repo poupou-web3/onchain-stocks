@@ -1,0 +1,13 @@
+apiVersion: 1
+
+providers:
+  - name: Stocks 0nchain
+    orgId: 1
+    folder: Stocks 0nchain
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 60
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/provisioning-src/dashboards
+      foldersFromFilesStructure: false

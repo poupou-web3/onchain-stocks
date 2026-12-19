@@ -1210,6 +1210,12 @@ pub async fn enforce_x402_route(
     if let Some(ref bypass) = state.x402.config.bypass_token {
         let provided = req.headers().get("x-api-key").and_then(|v| v.to_str().ok());
         if provided.is_some_and(|token| constant_time_eq(token, bypass)) {
+            metrics::counter!(
+                "stockchain_x402_requests_total",
+                "route" => route_id.id(),
+                "result" => "bypass"
+            )
+            .increment(1);
             let mut resp = next.run(req).await;
             resp.headers_mut().insert(
                 HeaderName::from_static("x-x402-bypass"),
@@ -1242,6 +1248,12 @@ pub async fn enforce_x402_route(
         };
 
     let Some(raw_payment) = payment_header_raw else {
+        metrics::counter!(
+            "stockchain_x402_requests_total",
+            "route" => route_id.id(),
+            "result" => "challenge_402"
+        )
+        .increment(1);
         let challenge = state.x402.build_challenge(route_id, resource_url, None).await;
         return payment_required_response(&challenge);
     };
@@ -1324,6 +1336,12 @@ pub async fn enforce_x402_route(
     {
         Ok(v) if v.is_valid => v,
         Ok(v) => {
+            metrics::counter!(
+                "stockchain_x402_requests_total",
+                "route" => route_id.id(),
+                "result" => "verify_failed"
+            )
+            .increment(1);
             let reason = sanitize_client_reason(
                 v.invalid_reason.as_deref().unwrap_or(""),
                 "Payment signature rejected by facilitator",
@@ -1335,6 +1353,12 @@ pub async fn enforce_x402_route(
             return payment_required_response(&challenge);
         }
         Err(err) => {
+            metrics::counter!(
+                "stockchain_x402_requests_total",
+                "route" => route_id.id(),
+                "result" => "verify_failed"
+            )
+            .increment(1);
             warn!(route = route_id.path(), %err, "x402 facilitator /verify failed");
             let challenge = state
                 .x402
@@ -1372,6 +1396,12 @@ pub async fn enforce_x402_route(
     {
         Ok(s) if s.success => s,
         Ok(s) => {
+            metrics::counter!(
+                "stockchain_x402_requests_total",
+                "route" => route_id.id(),
+                "result" => "settle_failed"
+            )
+            .increment(1);
             let reason = sanitize_client_reason(
                 s.error_reason.as_deref().unwrap_or(""),
                 "Payment settlement was rejected on-chain",
@@ -1383,6 +1413,12 @@ pub async fn enforce_x402_route(
             return payment_required_response(&challenge);
         }
         Err(err) => {
+            metrics::counter!(
+                "stockchain_x402_requests_total",
+                "route" => route_id.id(),
+                "result" => "settle_failed"
+            )
+            .increment(1);
             warn!(route = route_id.path(), %err, "x402 facilitator /settle failed");
             let challenge = state
                 .x402
@@ -1397,6 +1433,12 @@ pub async fn enforce_x402_route(
     };
 
     state.x402.mark_payment_settled(dedup_key).await;
+    metrics::counter!(
+        "stockchain_x402_requests_total",
+        "route" => route_id.id(),
+        "result" => "paid"
+    )
+    .increment(1);
 
     let payer = settled
         .payer

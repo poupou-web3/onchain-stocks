@@ -1,0 +1,10 @@
+# Stocks 0nchain scheduled indexer jobs (executed by supercronic with flock overlap protection)
+
+# 1. DEX pool refresh every 15 min (in-place updates, 0 DB storage growth)
+*/15 * * * * flock -n /tmp/indexer-dex.lock timeout 540 /usr/local/bin/indexer sync-dex
+
+# 2. Historical snapshots every 2 hours
+5 */2 * * * flock -n /tmp/indexer-snapshots.lock timeout 240 /usr/local/bin/indexer sync-snapshots
+
+# 3. Catalog + on-chain refresh + 45-day snapshot pruning every 4 hours
+20 */4 * * * flock -n /tmp/indexer-maintenance.lock timeout 840 /usr/local/bin/indexer sync-maintenance --keep-days 45

@@ -4,6 +4,7 @@ pub mod discovery;
 pub mod handlers;
 pub mod hedera_ledger;
 pub mod mcp;
+pub mod metrics;
 pub mod repo;
 pub mod state;
 pub mod turnstile;

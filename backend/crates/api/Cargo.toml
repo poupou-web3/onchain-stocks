@@ -17,10 +17,16 @@ domain = { path = "../domain" }
 dotenvy.workspace = true
 hex.workspace = true
 indexer = { path = "../indexer" }
+metrics.workspace = true
+metrics-exporter-prometheus.workspace = true
+pkcs8.workspace = true
 reqwest.workspace = true
 rpc = { path = "../rpc" }
+rsa.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+signature.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tower-http.workspace = true

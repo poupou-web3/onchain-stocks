@@ -1,0 +1,229 @@
+# Coolify Docker Compose Stack: Full Observability (CX23-tuned)
+#
+# Coolify configuration:
+#   - Base Directory: /
+#   - Docker Compose Location: /infra/monitoring/docker-compose.yml
+#   - Required env vars in Coolify: GRAFANA_ADMIN_PASSWORD
+#   - Recommended env vars in Coolify:
+#       GRAFANA_DOMAIN=ops-grafana.0nchain.dev
+#       GRAFANA_ADMIN_USER=admin
+#       TELEGRAM_BOT_TOKEN=<from @BotFather>
+#       TELEGRAM_CHAT_ID=<numeric chat/group id>
+#       SITE_URL=https://stocks.0nchain.dev
+
+services:
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      NETWORKS: 1
+      INFO: 1
+      POST: 0
+      BUILD: 0
+      COMMIT: 0
+      CONFIGS: 0
+      DISTRIBUTION: 0
+      EXEC: 0
+      IMAGES: 0
+      NODES: 0
+      PLUGINS: 0
+      SECRETS: 0
+      SERVICES: 0
+      SESSION: 0
+      SWARM: 0
+      SYSTEM: 0
+      TASKS: 0
+      VOLUMES: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    mem_limit: 32m
+    cpus: 0.25
+    networks:
+      - monitoring
+
+  node-exporter:
+    image: prom/node-exporter:v1.9.0
+    restart: unless-stopped
+    pid: host
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/rootfs
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    mem_limit: 64m
+    cpus: 0.25
+    networks:
+      - monitoring
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.51.0
+    restart: unless-stopped
+    privileged: true
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      - --store_container_labels=false
+      - --disable_metrics=advtcp,cpu_topology,cpuset,hugetlb,memory_numa,process,referenced_memory,resctrl,sched,tcp,udp
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    mem_limit: 128m
+    cpus: 0.35
+    networks:
+      - monitoring
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.25.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/blackbox_exporter/config.yml
+    volumes:
+      - ./blackbox/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    mem_limit: 64m
+    cpus: 0.25
+    networks:
+      - monitoring
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    restart: unless-stopped
+    depends_on:
+      - docker-socket-proxy
+      - node-exporter
+      - cadvisor
+      - blackbox-exporter
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=4GB
+      - --storage.tsdb.wal-compression
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    mem_limit: 384m
+    cpus: 0.75
+    networks:
+      - monitoring
+      - coolify
+
+  loki:
+    image: grafana/loki:3.4.2
+    restart: unless-stopped
+    command:
+      - -config.file=/etc/loki/loki-config.yml
+    volumes:
+      - ./loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki_data:/loki
+    mem_limit: 320m
+    cpus: 0.5
+    networks:
+      - monitoring
+
+  alloy:
+    image: grafana/alloy:v1.7.5
+    restart: unless-stopped
+    depends_on:
+      - docker-socket-proxy
+      - loki
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --disable-reporting
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/log/journal:/var/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+      - alloy_data:/var/lib/alloy/data
+    mem_limit: 192m
+    cpus: 0.35
+    networks:
+      - monitoring
+
+  grafana:
+    image: grafana/grafana-oss:11.5.2
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+      - loki
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in Coolify environment variables}
+      GF_SERVER_ROOT_URL: https://${GRAFANA_DOMAIN:-ops-grafana.0nchain.dev}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_UNIFIED_ALERTING_ENABLED: "true"
+      GF_ALERTING_ENABLED: "false"
+      GF_LOG_MODE: console
+      GF_LOG_LEVEL: warn
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-000000000:UNCONFIGURED_SET_IN_COOLIFY}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-0}
+      SITE_URL: ${SITE_URL:-https://stocks.0nchain.dev}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        mkdir -p /tmp/grafana-provisioning/alerting /tmp/grafana-provisioning/plugins
+        ln -sfn /etc/grafana/provisioning-src/datasources /tmp/grafana-provisioning/datasources
+        ln -sfn /etc/grafana/provisioning-src/dashboards /tmp/grafana-provisioning/dashboards
+        cp /etc/grafana/provisioning-src/alerting/alerts.yml \
+           /etc/grafana/provisioning-src/alerting/policies.yml \
+           /etc/grafana/provisioning-src/alerting/templates.yml \
+           /tmp/grafana-provisioning/alerting/
+        awk '
+          function rep(s, pat, val,    i) {
+            while ((i = index(s, pat)) > 0) {
+              s = substr(s, 1, i - 1) val substr(s, i + length(pat))
+            }
+            return s
+          }
+          {
+            line = rep($$0, "__TELEGRAM_BOT_TOKEN__", ENVIRON["TELEGRAM_BOT_TOKEN"])
+            print rep(line, "__TELEGRAM_CHAT_ID__", ENVIRON["TELEGRAM_CHAT_ID"])
+          }
+        ' /etc/grafana/contact-points.yml.tmpl \
+          > /tmp/grafana-provisioning/alerting/contact-points.yml
+        chmod 600 /tmp/grafana-provisioning/alerting/contact-points.yml
+        export GF_PATHS_PROVISIONING=/tmp/grafana-provisioning
+        exec /run.sh "$$@"
+      - --
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning-src:ro
+      - ./grafana/contact-points.yml.tmpl:/etc/grafana/contact-points.yml.tmpl:ro
+      - grafana_data:/var/lib/grafana
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "coolify"
+      traefik.http.routers.stockchain-grafana.rule: "Host(`${GRAFANA_DOMAIN:-ops-grafana.0nchain.dev}`)"
+      traefik.http.routers.stockchain-grafana.entrypoints: "http"
+      traefik.http.services.stockchain-grafana.loadbalancer.server.port: "3000"
+    mem_limit: 320m
+    cpus: 0.5
+    networks:
+      - monitoring
+      - coolify
+
+volumes:
+  prometheus_data:
+  loki_data:
+  alloy_data:
+  grafana_data:
+
+networks:
+  monitoring:
+    driver: bridge
+  coolify:
+    external: true

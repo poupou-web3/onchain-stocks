@@ -6,18 +6,25 @@ use axum::http::HeaderMap;
 use axum::middleware::Next;
 use axum::response::Response;
 use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::engine::general_purpose::{STANDARD as BASE64_STANDARD, URL_SAFE_NO_PAD as BASE64_URL};
 use chrono::{Datelike, Timelike, Utc};
+use pkcs8::DecodePrivateKey;
 use reqwest::Client;
+use rsa::RsaPrivateKey;
+use rsa::pkcs1v15::SigningKey;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::Sha256;
+use signature::{SignatureEncoding, Signer};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::Mutex;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 const METADATA_TOKEN_URL: &str =
     "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
+const DEFAULT_OAUTH_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+const PUBSUB_SCOPE: &str = "https://www.googleapis.com/auth/pubsub";
 const MAX_BUFFERED_EVENTS: usize = 2_000;
 const DEFAULT_BATCH_SIZE: usize = 25;
 const DEFAULT_FLUSH_INTERVAL_SECS: u64 = 10;
@@ -76,6 +83,143 @@ struct MetadataTokenResponse {
     expires_in: u64,
 }
 
+#[derive(Deserialize)]
+struct ServiceAccountJson {
+    client_email: String,
+    private_key: String,
+    token_uri: Option<String>,
+}
+
+#[derive(Clone)]
+struct ServiceAccountCredentials {
+    client_email: String,
+    private_key: Arc<RsaPrivateKey>,
+    token_uri: String,
+}
+
+impl ServiceAccountCredentials {
+    fn from_json_str(raw: &str) -> anyhow::Result<Self> {
+        let parsed: ServiceAccountJson = serde_json::from_str(raw)?;
+        let client_email = parsed.client_email.trim().to_string();
+        if client_email.is_empty() {
+            anyhow::bail!("GCP service account JSON is missing client_email");
+        }
+        let private_key = RsaPrivateKey::from_pkcs8_pem(&parsed.private_key)?;
+        let token_uri = parsed
+            .token_uri
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(DEFAULT_OAUTH_TOKEN_URL)
+            .to_string();
+        Ok(Self {
+            client_email,
+            private_key: Arc::new(private_key),
+            token_uri,
+        })
+    }
+
+    fn from_env() -> Option<Self> {
+        if let Ok(b64) = std::env::var("GCP_SERVICE_ACCOUNT_JSON_B64") {
+            let trimmed = b64.trim();
+            if !trimmed.is_empty() {
+                match BASE64_STANDARD.decode(trimmed) {
+                    Ok(bytes) => match std::str::from_utf8(&bytes) {
+                        Ok(json_str) => match Self::from_json_str(json_str) {
+                            Ok(creds) => {
+                                info!(
+                                    client_email = %creds.client_email,
+                                    "Loaded GCP Pub/Sub service account credentials from GCP_SERVICE_ACCOUNT_JSON_B64"
+                                );
+                                return Some(creds);
+                            }
+                            Err(err) => {
+                                warn!(%err, "Invalid GCP_SERVICE_ACCOUNT_JSON_B64 payload; falling back");
+                            }
+                        },
+                        Err(err) => {
+                            warn!(%err, "GCP_SERVICE_ACCOUNT_JSON_B64 is not valid UTF-8; falling back");
+                        }
+                    },
+                    Err(err) => {
+                        warn!(%err, "Failed to base64-decode GCP_SERVICE_ACCOUNT_JSON_B64; falling back");
+                    }
+                }
+            }
+        }
+
+        if let Ok(raw) = std::env::var("GCP_SERVICE_ACCOUNT_JSON") {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                match Self::from_json_str(trimmed) {
+                    Ok(creds) => {
+                        info!(
+                            client_email = %creds.client_email,
+                            "Loaded GCP Pub/Sub service account credentials from GCP_SERVICE_ACCOUNT_JSON"
+                        );
+                        return Some(creds);
+                    }
+                    Err(err) => {
+                        warn!(%err, "Invalid GCP_SERVICE_ACCOUNT_JSON payload; falling back");
+                    }
+                }
+            }
+        }
+
+        if let Ok(path) = std::env::var("GOOGLE_APPLICATION_CREDENTIALS") {
+            let trimmed = path.trim();
+            if !trimmed.is_empty() {
+                match std::fs::read_to_string(trimmed) {
+                    Ok(contents) => match Self::from_json_str(&contents) {
+                        Ok(creds) => {
+                            info!(
+                                client_email = %creds.client_email,
+                                "Loaded GCP Pub/Sub service account credentials from GOOGLE_APPLICATION_CREDENTIALS"
+                            );
+                            return Some(creds);
+                        }
+                        Err(err) => {
+                            warn!(%err, path = trimmed, "Invalid GOOGLE_APPLICATION_CREDENTIALS JSON; falling back");
+                        }
+                    },
+                    Err(err) => {
+                        warn!(%err, path = trimmed, "Failed to read GOOGLE_APPLICATION_CREDENTIALS file; falling back");
+                    }
+                }
+            }
+        }
+
+        None
+    }
+}
+
+fn build_service_account_jwt(
+    sa: &ServiceAccountCredentials,
+    now_secs: u64,
+) -> anyhow::Result<String> {
+    let header_json = serde_json::to_vec(&json!({
+        "alg": "RS256",
+        "typ": "JWT",
+    }))?;
+    let claims_json = serde_json::to_vec(&json!({
+        "iss": sa.client_email,
+        "sub": sa.client_email,
+        "scope": PUBSUB_SCOPE,
+        "aud": sa.token_uri,
+        "iat": now_secs,
+        "exp": now_secs.saturating_add(3600),
+    }))?;
+
+    let header_b64 = BASE64_URL.encode(header_json);
+    let claims_b64 = BASE64_URL.encode(claims_json);
+    let signing_input = format!("{header_b64}.{claims_b64}");
+
+    let signing_key = SigningKey::<Sha256>::new((*sa.private_key).clone());
+    let sig = signing_key.sign(signing_input.as_bytes());
+    let sig_b64 = BASE64_URL.encode(sig.to_bytes());
+    Ok(format!("{signing_input}.{sig_b64}"))
+}
+
 struct EventBuffer {
     events: Vec<ApiAnalyticsEvent>,
     last_flush: Instant,
@@ -89,6 +233,7 @@ pub struct AnalyticsPublisher {
     hash_salt: String,
     batch_size: usize,
     flush_interval: Duration,
+    service_account: Option<ServiceAccountCredentials>,
     buffer: Arc<Mutex<EventBuffer>>,
     token_cache: Arc<Mutex<Option<CachedToken>>>,
 }
@@ -127,6 +272,8 @@ impl AnalyticsPublisher {
             .build()
             .unwrap_or_else(|_| Client::new());
 
+        let service_account = topic.as_ref().and_then(|_| ServiceAccountCredentials::from_env());
+
         Self {
             http,
             topic,
@@ -134,6 +281,7 @@ impl AnalyticsPublisher {
             hash_salt,
             batch_size,
             flush_interval: Duration::from_secs(flush_secs),
+            service_account,
             buffer: Arc::new(Mutex::new(EventBuffer {
                 events: Vec::with_capacity(batch_size),
                 last_flush: Instant::now(),
@@ -159,6 +307,8 @@ impl AnalyticsPublisher {
             if guard.events.len() >= MAX_BUFFERED_EVENTS {
                 let drop_count = guard.events.len() - MAX_BUFFERED_EVENTS + 1;
                 guard.events.drain(0..drop_count);
+                metrics::counter!("stockchain_pubsub_events_total", "result" => "dropped")
+                    .increment(drop_count as u64);
             }
             guard.events.push(event);
             if guard.events.len() >= self.batch_size
@@ -212,6 +362,55 @@ impl AnalyticsPublisher {
             }
         }
 
+        if let Some(sa) = self.service_account.as_ref() {
+            let now_secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let assertion = match build_service_account_jwt(sa, now_secs) {
+                Ok(jwt) => jwt,
+                Err(err) => {
+                    warn!(%err, "Failed to sign GCP service account JWT for Pub/Sub");
+                    return None;
+                }
+            };
+            let resp = match self
+                .http
+                .post(&sa.token_uri)
+                .form(&[
+                    ("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"),
+                    ("assertion", assertion.as_str()),
+                ])
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => r,
+                Ok(r) => {
+                    warn!(status = %r.status(), "GCP OAuth2 token endpoint rejected JWT exchange");
+                    return None;
+                }
+                Err(err) => {
+                    warn!(%err, "Failed to reach GCP OAuth2 token endpoint for Pub/Sub token");
+                    return None;
+                }
+            };
+            let parsed: MetadataTokenResponse = match resp.json().await {
+                Ok(v) => v,
+                Err(err) => {
+                    warn!(%err, "Failed to parse GCP OAuth2 token response");
+                    return None;
+                }
+            };
+            let ttl = parsed.expires_in.saturating_sub(60).max(30);
+            let token = parsed.access_token;
+            let mut guard = self.token_cache.lock().await;
+            *guard = Some(CachedToken {
+                access_token: token.clone(),
+                expires_at: Instant::now() + Duration::from_secs(ttl),
+            });
+            return Some(token);
+        }
+
         let resp = match self
             .http
             .get(METADATA_TOKEN_URL)
@@ -256,6 +455,8 @@ impl AnalyticsPublisher {
             return;
         }
         let Some(token) = self.access_token().await else {
+            metrics::counter!("stockchain_pubsub_events_total", "result" => "auth_error")
+                .increment(batch.len() as u64);
             return;
         };
 
@@ -287,9 +488,13 @@ impl AnalyticsPublisher {
             .await
         {
             Ok(resp) if resp.status().is_success() => {
+                metrics::counter!("stockchain_pubsub_events_total", "result" => "published")
+                    .increment(messages.len() as u64);
                 debug!(count = messages.len(), "Published API analytics batch to Pub/Sub");
             }
             Ok(resp) => {
+                metrics::counter!("stockchain_pubsub_events_total", "result" => "publish_error")
+                    .increment(messages.len() as u64);
                 warn!(
                     status = %resp.status(),
                     count = messages.len(),
@@ -297,6 +502,8 @@ impl AnalyticsPublisher {
                 );
             }
             Err(err) => {
+                metrics::counter!("stockchain_pubsub_events_total", "result" => "publish_error")
+                    .increment(messages.len() as u64);
                 warn!(%err, count = messages.len(), "Pub/Sub publish failed");
             }
         }
@@ -524,7 +731,7 @@ fn is_crawler_user_agent(ua: &str) -> bool {
     PATTERNS.iter().any(|pat| lower.contains(pat))
 }
 
-fn classify_caller(route: &str, headers: &HeaderMap) -> &'static str {
+pub(crate) fn classify_caller(route: &str, headers: &HeaderMap) -> &'static str {
     if route == "/mcp" || headers.contains_key("mcp-session-id") {
         return "mcp";
     }
@@ -685,5 +892,72 @@ mod tests {
         assert_eq!(classify_ua_family("Mozilla/5.0 Safari/605.1.15"), "safari");
         assert_eq!(classify_ua_family("Mozilla/5.0 Edg/131.0"), "edge");
         assert_eq!(classify_ua_family("Mozilla/5.0 Firefox/133.0"), "firefox");
+    }
+
+    #[test]
+    fn builds_and_verifies_service_account_rs256_jwt() {
+        use rsa::pkcs1v15::{Signature, VerifyingKey};
+        use signature::Verifier;
+
+        // Generate an ephemeral 2048-bit RSA key via openssl so no private key fixture is committed.
+        let output = std::process::Command::new("openssl")
+            .args([
+                "genpkey",
+                "-algorithm",
+                "RSA",
+                "-pkeyopt",
+                "rsa_keygen_bits:2048",
+            ])
+            .output()
+            .expect("openssl is required to generate ephemeral test RSA key");
+        assert!(output.status.success(), "openssl genpkey failed");
+        let pem = String::from_utf8(output.stdout).expect("valid utf8 pem");
+        let parsed_key = RsaPrivateKey::from_pkcs8_pem(&pem).expect("valid pkcs8 pem");
+
+        let json_payload = json!({
+            "client_email": "pubsub-test@example-project.iam.gserviceaccount.com",
+            "private_key": pem,
+        })
+        .to_string();
+
+        let creds = ServiceAccountCredentials::from_json_str(&json_payload)
+            .expect("should parse service account JSON");
+        assert_eq!(creds.token_uri, DEFAULT_OAUTH_TOKEN_URL);
+
+        let jwt = build_service_account_jwt(&creds, 1_700_000_000).expect("should sign JWT");
+        let parts: Vec<&str> = jwt.split('.').collect();
+        assert_eq!(parts.len(), 3, "JWT must have 3 dot-separated segments");
+
+        let header: serde_json::Value =
+            serde_json::from_slice(&BASE64_URL.decode(parts[0]).expect("header b64"))
+                .expect("header json");
+        assert_eq!(header["alg"], "RS256");
+        assert_eq!(header["typ"], "JWT");
+
+        let claims: serde_json::Value =
+            serde_json::from_slice(&BASE64_URL.decode(parts[1]).expect("claims b64"))
+                .expect("claims json");
+        assert_eq!(claims["iss"], creds.client_email);
+        assert_eq!(claims["sub"], creds.client_email);
+        assert_eq!(claims["scope"], PUBSUB_SCOPE);
+        assert_eq!(claims["aud"], DEFAULT_OAUTH_TOKEN_URL);
+        assert_eq!(claims["iat"], 1_700_000_000);
+        assert_eq!(claims["exp"], 1_700_003_600);
+
+        let sig_bytes = BASE64_URL.decode(parts[2]).expect("sig b64");
+        let sig = Signature::try_from(sig_bytes.as_slice()).expect("valid RSA signature length");
+        let verifying_key = VerifyingKey::<Sha256>::new(parsed_key.to_public_key());
+        verifying_key
+            .verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &sig)
+            .expect("RS256 signature must verify against public key");
+    }
+
+    #[test]
+    fn rejects_service_account_json_without_email() {
+        let err =
+            ServiceAccountCredentials::from_json_str(r#"{"client_email":"  ","private_key":"x"}"#)
+                .err()
+                .expect("must fail");
+        assert!(err.to_string().contains("client_email"));
     }
 }

@@ -1,0 +1,79 @@
+discovery.docker "containers" {
+	host             = "http://docker-socket-proxy:2375"
+	refresh_interval = "15s"
+}
+
+discovery.relabel "container_logs" {
+	targets = discovery.docker.containers.targets
+
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/(.*)"
+		target_label  = "container"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_prometheus_job"]
+		regex         = "(.+)"
+		target_label  = "service"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+		regex         = "(.+)"
+		target_label  = "compose_service"
+	}
+}
+
+loki.source.docker "containers" {
+	host          = "http://docker-socket-proxy:2375"
+	targets       = discovery.relabel.container_logs.output
+	labels        = {source = "docker", host = "hetzner-cx23-prod"}
+	forward_to    = [loki.process.parse_json.receiver]
+	relabel_rules = discovery.relabel.container_logs.rules
+}
+
+loki.process "parse_json" {
+	stage.json {
+		expressions = {
+			level  = "level",
+			target = "target",
+		}
+	}
+
+	stage.labels {
+		values = {
+			level = "",
+		}
+	}
+
+	forward_to = [loki.write.local.receiver]
+}
+
+loki.source.journal "host_journal" {
+	max_age       = "12h"
+	path          = "/var/log/journal"
+	labels        = {source = "journald", host = "hetzner-cx23-prod"}
+	relabel_rules = discovery.relabel.journal_units.rules
+	forward_to    = [loki.write.local.receiver]
+}
+
+discovery.relabel "journal_units" {
+	targets = []
+
+	rule {
+		source_labels = ["__journal__systemd_unit"]
+		target_label  = "unit"
+	}
+
+	rule {
+		source_labels = ["__journal_priority_keyword"]
+		target_label  = "level"
+	}
+}
+
+loki.write "local" {
+	endpoint {
+		url = "http://loki:3100/loki/api/v1/push"
+	}
+}

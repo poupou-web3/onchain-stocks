@@ -39,6 +39,22 @@ pub struct ApiAnalyticsEvent {
     pub chain: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub country: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub referer_host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub utm_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub utm_medium: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub utm_campaign: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asn: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub as_org: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sec_fetch_mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ua_family: Option<String>,
     pub client_hash: String,
 }
 
@@ -320,6 +336,18 @@ pub async fn analytics_middleware(
     let caller_kind = classify_caller(&route, &headers);
     let (ticker, chain) = extract_entity_tags(&path, &query);
     let country = extract_country(&headers);
+    let referer_host = extract_referer_host(&headers);
+    let utm_source = extract_clean_header(&headers, "x-visitor-utm-source", 48);
+    let utm_medium = extract_clean_header(&headers, "x-visitor-utm-medium", 48);
+    let utm_campaign = extract_clean_header(&headers, "x-visitor-utm-campaign", 48);
+    let asn = headers
+        .get("x-visitor-asn")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .filter(|&n| n > 0);
+    let as_org = extract_clean_header(&headers, "x-visitor-as-org", 64);
+    let sec_fetch_mode = extract_clean_header(&headers, "x-visitor-sec-fetch-mode", 24)
+        .or_else(|| extract_clean_header(&headers, "sec-fetch-mode", 24));
     let ip = headers
         .get("cf-connecting-ip")
         .and_then(|v| v.to_str().ok())
@@ -335,6 +363,7 @@ pub async fn analytics_middleware(
         .get("user-agent")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
+    let ua_family = Some(classify_ua_family(ua).to_string());
     let client_hash = state.analytics.hash_client(&dt, ip, ua);
 
     let event = ApiAnalyticsEvent {
@@ -350,6 +379,14 @@ pub async fn analytics_middleware(
         ticker,
         chain,
         country,
+        referer_host,
+        utm_source,
+        utm_medium,
+        utm_campaign,
+        asn,
+        as_org,
+        sec_fetch_mode,
+        ua_family,
         client_hash,
     };
 
@@ -364,6 +401,77 @@ fn extract_country(headers: &HeaderMap) -> Option<String> {
         .and_then(|v| v.to_str().ok())
         .map(|s| s.trim().to_uppercase())
         .filter(|s| s.len() == 2 && s != "XX")
+}
+
+fn extract_clean_header(headers: &HeaderMap, name: &str, max_len: usize) -> Option<String> {
+    let raw = headers.get(name)?.to_str().ok()?;
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(max_len)
+        .collect();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
+fn extract_referer_host(headers: &HeaderMap) -> Option<String> {
+    if let Some(host) = extract_clean_header(headers, "x-visitor-referer-host", 80) {
+        return Some(host.to_ascii_lowercase());
+    }
+    let raw = headers.get("referer")?.to_str().ok()?.trim();
+    let without_scheme = raw
+        .strip_prefix("https://")
+        .or_else(|| raw.strip_prefix("http://"))?;
+    let host = without_scheme
+        .split('/')
+        .next()?
+        .split('?')
+        .next()?
+        .split(':')
+        .next()?
+        .trim()
+        .to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    if host.is_empty() || host.len() > 80 || host == "stocks.0nchain.dev" {
+        None
+    } else {
+        Some(host.to_string())
+    }
+}
+
+fn classify_ua_family(ua: &str) -> &'static str {
+    if ua.trim().is_empty() {
+        return "empty";
+    }
+    if is_crawler_user_agent(ua) {
+        return "bot";
+    }
+    let lower = ua.to_ascii_lowercase();
+    if lower.contains("curl/") {
+        "curl"
+    } else if lower.contains("python") || lower.contains("httpx") || lower.contains("aiohttp") {
+        "python"
+    } else if lower.contains("go-http-client") {
+        "go"
+    } else if lower.contains("node") || lower.contains("undici") || lower.contains("axios") {
+        "node"
+    } else if lower.contains("edg/") {
+        "edge"
+    } else if lower.contains("chrome/") || lower.contains("crios/") {
+        "chrome"
+    } else if lower.contains("firefox/") || lower.contains("fxios/") {
+        "firefox"
+    } else if lower.contains("safari/") {
+        "safari"
+    } else {
+        "other"
+    }
 }
 
 fn is_crawler_user_agent(ua: &str) -> bool {
@@ -532,5 +640,26 @@ mod tests {
 
         h.insert("x-visitor-country", HeaderValue::from_static("invalid"));
         assert_eq!(extract_country(&h), None);
+    }
+
+    #[test]
+    fn extracts_referer_host_and_ua_family() {
+        let mut h = HeaderMap::new();
+        h.insert("referer", HeaderValue::from_static("https://www.google.com/search?q=nvda"));
+        assert_eq!(extract_referer_host(&h), Some("google.com".into()));
+
+        h.insert("referer", HeaderValue::from_static("https://stocks.0nchain.dev/stocks/NVDA"));
+        assert_eq!(extract_referer_host(&h), None);
+
+        h.insert("x-visitor-referer-host", HeaderValue::from_static("t.co"));
+        assert_eq!(extract_referer_host(&h), Some("t.co".into()));
+
+        assert_eq!(classify_ua_family(""), "empty");
+        assert_eq!(classify_ua_family("Googlebot/2.1"), "bot");
+        assert_eq!(classify_ua_family("curl/8.7.1"), "curl");
+        assert_eq!(classify_ua_family("Mozilla/5.0 Chrome/131.0 Safari/537.36"), "chrome");
+        assert_eq!(classify_ua_family("Mozilla/5.0 Safari/605.1.15"), "safari");
+        assert_eq!(classify_ua_family("Mozilla/5.0 Edg/131.0"), "edge");
+        assert_eq!(classify_ua_family("Mozilla/5.0 Firefox/133.0"), "firefox");
     }
 }

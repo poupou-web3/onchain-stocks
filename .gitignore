@@ -23,6 +23,12 @@ frontend/.tanstack/
 frontend/.wrangler/
 *.log
 
+# Local analytics cache / generated dashboards
+/scripts/analytics/data/
+/scripts/analytics/out/
+*.duckdb
+*.duckdb.wal
+
 # OS / Editor
 .DS_Store
 .idea/

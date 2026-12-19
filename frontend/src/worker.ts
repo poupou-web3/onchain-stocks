@@ -14,9 +14,22 @@ interface SsrVisitorContext {
   ip?: string
   country?: string
   userAgent?: string
+  refererHost?: string
+  utmSource?: string
+  utmMedium?: string
+  utmCampaign?: string
+  asn?: string
+  asOrg?: string
+  secFetchMode?: string
 }
 
-type CfRequest = Request & { cf?: { country?: unknown } }
+type CfRequest = Request & {
+  cf?: {
+    country?: unknown
+    asn?: unknown
+    asOrganization?: unknown
+  }
+}
 
 const ssrVisitorStorage = new AsyncLocalStorage<SsrVisitorContext>()
 ;(globalThis as Record<string, unknown>).__STOCKCHAIN_GET_SSR_VISITOR__ = () =>
@@ -37,6 +50,41 @@ function extractCountry(request: Request): string | undefined {
   return undefined
 }
 
+function cleanTag(raw: string | null | undefined, maxLen = 48): string | undefined {
+  if (!raw) return undefined
+  const trimmed = raw.trim().toLowerCase()
+  if (!trimmed) return undefined
+  const safe = trimmed.replace(/[^a-z0-9._ -]/g, '').slice(0, maxLen).trim()
+  return safe || undefined
+}
+
+function extractRefererHost(request: Request): string | undefined {
+  const raw = request.headers.get('referer')?.trim()
+  if (!raw) return undefined
+  try {
+    const reqHost = new URL(request.url).hostname.toLowerCase().replace(/^www\./, '')
+    const refHost = new URL(raw).hostname.toLowerCase().replace(/^www\./, '')
+    if (!refHost || refHost === reqHost) return undefined
+    return refHost.slice(0, 80)
+  } catch {
+    return undefined
+  }
+}
+
+function extractAsn(request: Request): string | undefined {
+  const raw = (request as CfRequest).cf?.asn
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw > 0) return String(raw)
+  if (typeof raw === 'string' && /^\d{1,10}$/.test(raw.trim())) return raw.trim()
+  return undefined
+}
+
+function extractAsOrg(request: Request): string | undefined {
+  const raw = (request as CfRequest).cf?.asOrganization
+  if (typeof raw !== 'string') return undefined
+  const safe = raw.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 64)
+  return safe || undefined
+}
+
 function extractVisitorContext(request: Request): SsrVisitorContext {
   const ip =
     request.headers.get('cf-connecting-ip')?.trim() ||
@@ -44,7 +92,22 @@ function extractVisitorContext(request: Request): SsrVisitorContext {
     undefined
   const country = extractCountry(request)
   const userAgent = request.headers.get('user-agent')?.trim() || undefined
-  return { ip, country, userAgent }
+  const refererHost = extractRefererHost(request)
+  const asn = extractAsn(request)
+  const asOrg = extractAsOrg(request)
+  const secFetchMode = cleanTag(request.headers.get('sec-fetch-mode'), 24)
+  let utmSource: string | undefined
+  let utmMedium: string | undefined
+  let utmCampaign: string | undefined
+  try {
+    const sp = new URL(request.url).searchParams
+    utmSource = cleanTag(sp.get('utm_source'))
+    utmMedium = cleanTag(sp.get('utm_medium'))
+    utmCampaign = cleanTag(sp.get('utm_campaign'))
+  } catch {
+    // ignore malformed URL
+  }
+  return { ip, country, userAgent, refererHost, utmSource, utmMedium, utmCampaign, asn, asOrg, secFetchMode }
 }
 
 const MAX_PROXY_BODY_BYTES = 256 * 1024
@@ -176,13 +239,22 @@ async function proxyToBackend(request: Request, env: WorkerEnv): Promise<Respons
   if (cfIp) {
     headers.set('x-forwarded-for', cfIp)
   }
-  const country = extractCountry(request)
-  if (country) {
-    headers.set('cf-ipcountry', country)
-    headers.set('x-visitor-country', country)
-  } else {
-    headers.delete('x-visitor-country')
+  const setOrDelete = (name: string, val?: string) => {
+    if (val) headers.set(name, val)
+    else headers.delete(name)
   }
+  const visitor = extractVisitorContext(request)
+  if (visitor.country) {
+    headers.set('cf-ipcountry', visitor.country)
+  }
+  setOrDelete('x-visitor-country', visitor.country)
+  setOrDelete('x-visitor-referer-host', visitor.refererHost)
+  setOrDelete('x-visitor-asn', visitor.asn)
+  setOrDelete('x-visitor-as-org', visitor.asOrg)
+  setOrDelete('x-visitor-sec-fetch-mode', visitor.secFetchMode)
+  setOrDelete('x-visitor-utm-source', visitor.utmSource)
+  setOrDelete('x-visitor-utm-medium', visitor.utmMedium)
+  setOrDelete('x-visitor-utm-campaign', visitor.utmCampaign)
   if (env.ORIGIN_SHARED_SECRET) {
     headers.set('x-origin-secret', env.ORIGIN_SHARED_SECRET)
   }

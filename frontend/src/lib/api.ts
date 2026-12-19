@@ -38,6 +38,13 @@ interface SsrVisitorContext {
   ip?: string
   country?: string
   userAgent?: string
+  refererHost?: string
+  utmSource?: string
+  utmMedium?: string
+  utmCampaign?: string
+  asn?: string
+  asOrg?: string
+  secFetchMode?: string
 }
 
 function getSsrVisitorContext(): SsrVisitorContext | undefined {
@@ -63,6 +70,13 @@ export function getServerApiHeaders(extra: Record<string, string> = {}): Record<
       headers['cf-ipcountry'] = visitor.country
       headers['x-visitor-country'] = visitor.country
     }
+    if (visitor?.refererHost) headers['x-visitor-referer-host'] = visitor.refererHost
+    if (visitor?.asn) headers['x-visitor-asn'] = visitor.asn
+    if (visitor?.asOrg) headers['x-visitor-as-org'] = visitor.asOrg
+    if (visitor?.secFetchMode) headers['x-visitor-sec-fetch-mode'] = visitor.secFetchMode
+    if (visitor?.utmSource) headers['x-visitor-utm-source'] = visitor.utmSource
+    if (visitor?.utmMedium) headers['x-visitor-utm-medium'] = visitor.utmMedium
+    if (visitor?.utmCampaign) headers['x-visitor-utm-campaign'] = visitor.utmCampaign
     if (visitor?.userAgent) {
       headers['user-agent'] = visitor.userAgent
     }

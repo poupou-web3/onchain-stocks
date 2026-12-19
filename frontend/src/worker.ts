@@ -21,6 +21,9 @@ interface SsrVisitorContext {
   asn?: string
   asOrg?: string
   secFetchMode?: string
+  secFetchDest?: string
+  cfBotScore?: string
+  verifiedBot?: string
 }
 
 type CfRequest = Request & {
@@ -28,6 +31,10 @@ type CfRequest = Request & {
     country?: unknown
     asn?: unknown
     asOrganization?: unknown
+    botManagement?: {
+      score?: unknown
+      verifiedBot?: unknown
+    }
   }
 }
 
@@ -96,6 +103,14 @@ function extractVisitorContext(request: Request): SsrVisitorContext {
   const asn = extractAsn(request)
   const asOrg = extractAsOrg(request)
   const secFetchMode = cleanTag(request.headers.get('sec-fetch-mode'), 24)
+  const secFetchDest = cleanTag(request.headers.get('sec-fetch-dest'), 24)
+  const bm = (request as CfRequest).cf?.botManagement
+  const cfBotScore =
+    typeof bm?.score === 'number' && Number.isInteger(bm.score) && bm.score >= 1 && bm.score <= 99
+      ? String(bm.score)
+      : undefined
+  const verifiedBot =
+    typeof bm?.verifiedBot === 'boolean' ? (bm.verifiedBot ? 'true' : 'false') : undefined
   let utmSource: string | undefined
   let utmMedium: string | undefined
   let utmCampaign: string | undefined
@@ -107,7 +122,21 @@ function extractVisitorContext(request: Request): SsrVisitorContext {
   } catch {
     // ignore malformed URL
   }
-  return { ip, country, userAgent, refererHost, utmSource, utmMedium, utmCampaign, asn, asOrg, secFetchMode }
+  return {
+    ip,
+    country,
+    userAgent,
+    refererHost,
+    utmSource,
+    utmMedium,
+    utmCampaign,
+    asn,
+    asOrg,
+    secFetchMode,
+    secFetchDest,
+    cfBotScore,
+    verifiedBot,
+  }
 }
 
 const MAX_PROXY_BODY_BYTES = 256 * 1024
@@ -252,6 +281,9 @@ async function proxyToBackend(request: Request, env: WorkerEnv): Promise<Respons
   setOrDelete('x-visitor-asn', visitor.asn)
   setOrDelete('x-visitor-as-org', visitor.asOrg)
   setOrDelete('x-visitor-sec-fetch-mode', visitor.secFetchMode)
+  setOrDelete('x-visitor-sec-fetch-dest', visitor.secFetchDest)
+  setOrDelete('x-visitor-bot-score', visitor.cfBotScore)
+  setOrDelete('x-visitor-verified-bot', visitor.verifiedBot)
   setOrDelete('x-visitor-utm-source', visitor.utmSource)
   setOrDelete('x-visitor-utm-medium', visitor.utmMedium)
   setOrDelete('x-visitor-utm-campaign', visitor.utmCampaign)

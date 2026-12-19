@@ -54,6 +54,12 @@ pub struct ApiAnalyticsEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sec_fetch_mode: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub sec_fetch_dest: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cf_bot_score: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verified_bot: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub ua_family: Option<String>,
     pub client_hash: String,
 }
@@ -348,6 +354,21 @@ pub async fn analytics_middleware(
     let as_org = extract_clean_header(&headers, "x-visitor-as-org", 64);
     let sec_fetch_mode = extract_clean_header(&headers, "x-visitor-sec-fetch-mode", 24)
         .or_else(|| extract_clean_header(&headers, "sec-fetch-mode", 24));
+    let sec_fetch_dest = extract_clean_header(&headers, "x-visitor-sec-fetch-dest", 24)
+        .or_else(|| extract_clean_header(&headers, "sec-fetch-dest", 24));
+    let cf_bot_score = headers
+        .get("x-visitor-bot-score")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u8>().ok())
+        .filter(|&n| (1..=99).contains(&n));
+    let verified_bot = headers
+        .get("x-visitor-verified-bot")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| match s.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" => Some(true),
+            "false" | "0" => Some(false),
+            _ => None,
+        });
     let ip = headers
         .get("cf-connecting-ip")
         .and_then(|v| v.to_str().ok())
@@ -386,6 +407,9 @@ pub async fn analytics_middleware(
         asn,
         as_org,
         sec_fetch_mode,
+        sec_fetch_dest,
+        cf_bot_score,
+        verified_bot,
         ua_family,
         client_hash,
     };

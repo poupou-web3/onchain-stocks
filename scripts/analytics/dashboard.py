@@ -164,6 +164,9 @@ def load_events_into_duckdb(duckdb_bin: str, data_dir: Path, db_path: str, extra
         {opt_int('asn')} AS asn,
         NULLIF(TRIM({opt_str('as_org')}), '') AS as_org,
         NULLIF(LOWER(TRIM({opt_str('sec_fetch_mode')})), '') AS sec_fetch_mode,
+        NULLIF(LOWER(TRIM({opt_str('sec_fetch_dest')})), '') AS sec_fetch_dest,
+        {opt_int('cf_bot_score')} AS cf_bot_score,
+        {opt_bool('verified_bot')} AS verified_bot,
         NULLIF(LOWER(TRIM({opt_str('ua_family')})), '') AS ua_family,
         {opt_bool('x402_paid')} AS x402_paid,
         NULLIF(TRIM({opt_str('payment_rail')}), '') AS payment_rail,
@@ -318,10 +321,18 @@ def query_dashboard_payload(duckdb_bin: str, db_path: str, meta: dict) -> dict:
             caller_kind,
             COALESCE(ua_family, 'unknown') AS ua_family,
             COALESCE(sec_fetch_mode, 'none') AS sec_fetch_mode,
+            COALESCE(sec_fetch_dest, 'none') AS sec_fetch_dest,
+            verified_bot,
+            CASE
+                WHEN cf_bot_score IS NULL THEN NULL
+                WHEN cf_bot_score < 30 THEN 'likely_bot (<30)'
+                WHEN cf_bot_score < 70 THEN 'uncertain (30-69)'
+                ELSE 'likely_human (70+)'
+            END AS bot_score_bucket,
             utm_source,
             COUNT(*)::BIGINT AS requests
         FROM events
-        GROUP BY dt, caller_kind, ua_family, sec_fetch_mode, utm_source
+        GROUP BY dt, caller_kind, ua_family, sec_fetch_mode, sec_fetch_dest, verified_bot, bot_score_bucket, utm_source
         ORDER BY requests DESC;
         """,
     )
@@ -798,18 +809,25 @@ function renderSignals() {
   const rows = (DATA.daily_signals || []).filter(matches);
   const ua = aggregateField(rows, 'ua_family');
   const sfm = aggregateField(rows, 'sec_fetch_mode');
+  const sfd = aggregateField(rows.filter(r => r.sec_fetch_dest && r.sec_fetch_dest !== 'none'), 'sec_fetch_dest');
+  const botBucket = aggregateField(rows.filter(r => r.bot_score_bucket), 'bot_score_bucket');
   const utm = aggregateField(rows.filter(r => r.utm_source), 'utm_source');
   document.getElementById('signalCount').textContent = `${ua.length} UA`;
   const panel = document.getElementById('signalPanel');
   const section = (title, items, color) => items.length ? `
     <div style="font-size:10px;color:var(--dim);text-transform:uppercase;margin:6px 0 4px">${title}</div>
     ${items.slice(0, 5).map(([k, v]) => `
-      <div class="bar-row" style="grid-template-columns:92px 1fr 48px;margin-bottom:3px">
+      <div class="bar-row" style="grid-template-columns:108px 1fr 48px;margin-bottom:3px">
         <div class="name mono">${esc(k)}</div>
         <div class="bar-track"><div class="bar-fill" style="width:${(100 * v / (items[0][1] || 1)).toFixed(1)}%;background:${color}"></div></div>
         <div class="bar-num">${fmt(v)}</div>
       </div>`).join('')}` : '';
-  const body = section('UA Family', ua, '#38BDF8') + section('Sec-Fetch-Mode', sfm, '#22D3EE') + section('UTM Source', utm, '#34D399');
+  const body =
+    section('UA Family', ua, '#38BDF8') +
+    section('Sec-Fetch-Mode', sfm, '#22D3EE') +
+    section('Sec-Fetch-Dest', sfd, '#818CF8') +
+    section('CF Bot Score', botBucket, '#FB7185') +
+    section('UTM Source', utm, '#34D399');
   panel.innerHTML = body || '<div class="empty">No client signals in this range yet.</div>';
 }
 

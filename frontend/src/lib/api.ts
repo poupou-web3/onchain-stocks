@@ -45,6 +45,9 @@ interface SsrVisitorContext {
   asn?: string
   asOrg?: string
   secFetchMode?: string
+  secFetchDest?: string
+  cfBotScore?: string
+  verifiedBot?: string
 }
 
 function getSsrVisitorContext(): SsrVisitorContext | undefined {
@@ -74,6 +77,9 @@ export function getServerApiHeaders(extra: Record<string, string> = {}): Record<
     if (visitor?.asn) headers['x-visitor-asn'] = visitor.asn
     if (visitor?.asOrg) headers['x-visitor-as-org'] = visitor.asOrg
     if (visitor?.secFetchMode) headers['x-visitor-sec-fetch-mode'] = visitor.secFetchMode
+    if (visitor?.secFetchDest) headers['x-visitor-sec-fetch-dest'] = visitor.secFetchDest
+    if (visitor?.cfBotScore) headers['x-visitor-bot-score'] = visitor.cfBotScore
+    if (visitor?.verifiedBot) headers['x-visitor-verified-bot'] = visitor.verifiedBot
     if (visitor?.utmSource) headers['x-visitor-utm-source'] = visitor.utmSource
     if (visitor?.utmMedium) headers['x-visitor-utm-medium'] = visitor.utmMedium
     if (visitor?.utmCampaign) headers['x-visitor-utm-campaign'] = visitor.utmCampaign

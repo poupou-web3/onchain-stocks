@@ -53,7 +53,7 @@ export const Route = createFileRoute('/trade')({
   },
   head: () =>
     buildSeoHead({
-      title: 'Trade tokenized stocks on Base, Robinhood Chain, Solana, Ethereum and BSC',
+      title: 'Trade tokenized stocks: best DEX venues',
       description:
         'Pick a stock, see every venue ranked by what you would receive after fees and price impact, then swap. EVM trades sign in your wallet through the official Uniswap contracts; Solana trades open in Jupiter.',
       path: '/trade',

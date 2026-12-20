@@ -16,6 +16,8 @@ import { Route as LlmsFullDottxtRouteImport } from './routes/llms-full[.]txt'
 import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
 import { Route as MethodologyRouteImport } from './routes/methodology'
 import { Route as RobotsDottxtRouteImport } from './routes/robots[.]txt'
+import { Route as SitemapCatalogDotxmlRouteImport } from './routes/sitemap-catalog[.]xml'
+import { Route as SitemapCoreDotxmlRouteImport } from './routes/sitemap-core[.]xml'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as TradeRouteImport } from './routes/trade'
 import { Route as ChainsIndexRouteImport } from './routes/chains.index'
@@ -58,6 +60,16 @@ const MethodologyRoute = MethodologyRouteImport.update({
 const RobotsDottxtRoute = RobotsDottxtRouteImport.update({
   id: '/robots.txt',
   path: '/robots.txt',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SitemapCatalogDotxmlRoute = SitemapCatalogDotxmlRouteImport.update({
+  id: '/sitemap-catalog.xml',
+  path: '/sitemap-catalog.xml',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SitemapCoreDotxmlRoute = SitemapCoreDotxmlRouteImport.update({
+  id: '/sitemap-core.xml',
+  path: '/sitemap-core.xml',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
@@ -110,6 +122,8 @@ export interface FileRoutesByFullPath {
   '/llms.txt': typeof LlmsDottxtRoute
   '/methodology': typeof MethodologyRoute
   '/robots.txt': typeof RobotsDottxtRoute
+  '/sitemap-catalog.xml': typeof SitemapCatalogDotxmlRoute
+  '/sitemap-core.xml': typeof SitemapCoreDotxmlRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/trade': typeof TradeRoute
   '/chains/$slug': typeof ChainsSlugRoute
@@ -127,6 +141,8 @@ export interface FileRoutesByTo {
   '/llms.txt': typeof LlmsDottxtRoute
   '/methodology': typeof MethodologyRoute
   '/robots.txt': typeof RobotsDottxtRoute
+  '/sitemap-catalog.xml': typeof SitemapCatalogDotxmlRoute
+  '/sitemap-core.xml': typeof SitemapCoreDotxmlRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/trade': typeof TradeRoute
   '/chains/$slug': typeof ChainsSlugRoute
@@ -145,6 +161,8 @@ export interface FileRoutesById {
   '/llms.txt': typeof LlmsDottxtRoute
   '/methodology': typeof MethodologyRoute
   '/robots.txt': typeof RobotsDottxtRoute
+  '/sitemap-catalog.xml': typeof SitemapCatalogDotxmlRoute
+  '/sitemap-core.xml': typeof SitemapCoreDotxmlRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/trade': typeof TradeRoute
   '/chains/$slug': typeof ChainsSlugRoute
@@ -164,6 +182,8 @@ export interface FileRouteTypes {
     | '/llms.txt'
     | '/methodology'
     | '/robots.txt'
+    | '/sitemap-catalog.xml'
+    | '/sitemap-core.xml'
     | '/sitemap.xml'
     | '/trade'
     | '/chains/$slug'
@@ -181,6 +201,8 @@ export interface FileRouteTypes {
     | '/llms.txt'
     | '/methodology'
     | '/robots.txt'
+    | '/sitemap-catalog.xml'
+    | '/sitemap-core.xml'
     | '/sitemap.xml'
     | '/trade'
     | '/chains/$slug'
@@ -198,6 +220,8 @@ export interface FileRouteTypes {
     | '/llms.txt'
     | '/methodology'
     | '/robots.txt'
+    | '/sitemap-catalog.xml'
+    | '/sitemap-core.xml'
     | '/sitemap.xml'
     | '/trade'
     | '/chains/$slug'
@@ -216,6 +240,8 @@ export interface RootRouteChildren {
   LlmsDottxtRoute: typeof LlmsDottxtRoute
   MethodologyRoute: typeof MethodologyRoute
   RobotsDottxtRoute: typeof RobotsDottxtRoute
+  SitemapCatalogDotxmlRoute: typeof SitemapCatalogDotxmlRoute
+  SitemapCoreDotxmlRoute: typeof SitemapCoreDotxmlRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   TradeRoute: typeof TradeRoute
   ChainsSlugRoute: typeof ChainsSlugRoute
@@ -275,6 +301,20 @@ declare module '@tanstack/react-router' {
       path: '/robots.txt'
       fullPath: '/robots.txt'
       preLoaderRoute: typeof RobotsDottxtRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sitemap-catalog.xml': {
+      id: '/sitemap-catalog.xml'
+      path: '/sitemap-catalog.xml'
+      fullPath: '/sitemap-catalog.xml'
+      preLoaderRoute: typeof SitemapCatalogDotxmlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sitemap-core.xml': {
+      id: '/sitemap-core.xml'
+      path: '/sitemap-core.xml'
+      fullPath: '/sitemap-core.xml'
+      preLoaderRoute: typeof SitemapCoreDotxmlRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sitemap.xml': {
@@ -344,6 +384,8 @@ const rootRouteChildren: RootRouteChildren = {
   LlmsDottxtRoute: LlmsDottxtRoute,
   MethodologyRoute: MethodologyRoute,
   RobotsDottxtRoute: RobotsDottxtRoute,
+  SitemapCatalogDotxmlRoute: SitemapCatalogDotxmlRoute,
+  SitemapCoreDotxmlRoute: SitemapCoreDotxmlRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   TradeRoute: TradeRoute,
   ChainsSlugRoute: ChainsSlugRoute,

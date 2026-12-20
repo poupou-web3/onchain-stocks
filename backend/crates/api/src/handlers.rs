@@ -556,9 +556,10 @@ pub async fn get_sitemap_data(
     )?;
     Ok(Json(serde_json::json!({
         "chains": chains.into_iter().map(|c| c.chain.id).collect::<Vec<_>>(),
-        "tickers": tickers.into_iter().map(|(t, updated)| serde_json::json!({
+        "tickers": tickers.into_iter().map(|(t, updated, has_liq)| serde_json::json!({
             "ticker": t,
-            "updated_at": updated
+            "updated_at": updated,
+            "has_liquidity": has_liq
         })).collect::<Vec<_>>()
     })))
 }

@@ -17,16 +17,26 @@ export const Route = createFileRoute('/llms-full.txt')({
           const [chains, issuers, stocks] = await Promise.all([
             fetchChains(false),
             fetchIssuers(),
-            fetchStocks({ only_with_liquidity: true, sort: 'tvl', order: 'desc', limit: 30 }),
+            fetchStocks({ only_with_liquidity: true, sort: 'tvl', order: 'desc', limit: 100 }),
           ])
           chainLines = chains.map(
             (c) =>
               `- **${c.name}** (\`${c.id}\`, ${c.evm_chain_id ? `EVM ${c.evm_chain_id}` : c.architecture}): ${c.unique_underlyings} stocks, ${c.unique_pairs} DEX pairs, $${Math.round(c.all_tvl_usd).toLocaleString()} TVL — ${site}/chains/${c.id}`,
           )
-          issuerLines = issuers.map(
-            (i) =>
-              `- **${i.name}** (\`${i.id}\`): dividend_mode=\`${i.dividend_mode}\`, custodian=${i.custodian}, access=${i.primary_access_type}`,
-          )
+          const fmtBps = (v: number | null | undefined) => (v == null ? 'n/a' : v === 0 ? '0%' : `${(v / 100).toFixed(2)}%`)
+          issuerLines = issuers.map((i) => {
+            const parts = [
+              `dividend_mode=\`${i.dividend_mode}\``,
+              `custodian=${i.custodian}`,
+              `access=${i.primary_access_type}`,
+            ]
+            if (i.legal_claim_type) parts.push(`claim=${i.legal_claim_type}`)
+            if (i.geographic_restrictions) parts.push(`restrictions=${i.geographic_restrictions}`)
+            if (i.creation_fee_bps != null || i.redemption_fee_bps != null) {
+              parts.push(`fees=mint ${fmtBps(i.creation_fee_bps)} / redeem ${fmtBps(i.redemption_fee_bps)}`)
+            }
+            return `- **${i.name}** (\`${i.id}\`): ${parts.join(', ')} — ${site}/issuers/${i.id}`
+          })
           topStockLines = stocks.items.map(
             (s) =>
               `- **${s.ticker}** (${s.name}): $${Math.round(s.total_all_tvl_usd).toLocaleString()} TVL, ${s.total_observed_pools} pairs across ${Object.keys(s.by_chain).join(', ')} — ${site}/stocks/${s.ticker}`,
@@ -68,6 +78,11 @@ ${issuerLines.length ? issuerLines.join('\n') : '- Coinbase, Robinhood, Dinari, 
 
 ## Top Liquid Tokenized Stocks
 ${topStockLines.length ? topStockLines.join('\n') : '- Query /api/v1/stocks or MCP search_tokenized_stocks for live rankings.'}
+
+## Guides & Methodology
+- [How to trade stocks on-chain](${site}/guides/how-to-trade-stocks-on-chain): compares DEXs, wallet swaps, L2 apps, CEXs, and equity perps with a 5-step self-custody swap checklist (eligibility, gas funding, exact contract verification, aggregator routing, reachable pool depth).
+- [Methodology](${site}/methodology): data sources (DEX Screener + on-chain reads), refresh cadence, TVL/volume definitions, and trade-cost ranking formula.
+- Key rules: never blend liquidity across issuers or chains (each issuer's token is a separate contract); US market arbitrage runs 9:30–16:00 ET weekdays, so 24/7 DEX pool prices can drift overnight and on weekends; swapping on a DEX requires only a wallet while primary mint/redeem typically requires KYC.
 
 ## Verified Official Uniswap Contracts (Non-Custodial Execution)
 ${contracts}

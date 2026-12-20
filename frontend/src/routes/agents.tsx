@@ -35,7 +35,7 @@ type ClientId = 'claude-code' | 'codex' | 'claude-web' | 'cursor-vscode' | 'chat
 export const Route = createFileRoute('/agents')({
   head: () =>
     buildSeoHead({
-      title: 'AI Agents, MCP Connectors & x402 Paid API',
+      title: 'AI Agents, MCP Connectors & x402 API',
       description:
         'Connect Stocks 0nchain to Claude, OpenAI Codex, Cursor, VS Code, and ChatGPT via Streamable HTTP MCP (/mcp), or access paid x402 tokenized-stock intelligence & non-custodial swap preparation on Base USDC and Hedera Blocky402.',
       path: '/agents',

@@ -5,7 +5,7 @@ import { chain } from '~/lib/chains'
 import { formatNumber, formatUsd, plural } from '~/lib/format'
 import { issuerName } from '~/lib/issuers'
 import { activeChains, marketQuery, type MarketIndex } from '~/lib/market'
-import { absoluteUrl, buildSeoHead, faqJsonLd, getSiteUrl, seoUsd } from '~/lib/seo'
+import { absoluteUrl, buildSeoHead, faqJsonLd, getSiteUrl, OG_IMAGE_PATH, seoUsd } from '~/lib/seo'
 import { ChainDot, listJoin, pct } from '~/components/ui/primitives'
 
 const GUIDE_PATH = '/guides/how-to-trade-stocks-on-chain'
@@ -91,7 +91,11 @@ export const Route = createFileRoute('/guides/how-to-trade-stocks-on-chain')({
         headline: 'How to trade stocks on-chain: a quick guide',
         description,
         url: absoluteUrl(GUIDE_PATH),
+        mainEntityOfPage: absoluteUrl(GUIDE_PATH),
+        image: absoluteUrl(OG_IMAGE_PATH),
+        datePublished: '2026-04-01T00:00:00Z',
         ...(index?.generatedAt ? { dateModified: index.generatedAt } : {}),
+        author: { '@id': `${getSiteUrl()}/#organization` },
         about: ['Tokenized stocks', 'On-chain equities', 'DEX liquidity', 'Self-custody trading'],
         publisher: { '@id': `${getSiteUrl()}/#organization` },
       },

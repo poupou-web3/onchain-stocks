@@ -41,7 +41,7 @@ export const Route = createFileRoute('/chains/')({
     const chains = index ? activeChains(index) : []
     const tvl = chains.reduce((s, c) => s + c.tvl, 0)
     return buildSeoHead({
-      title: 'Tokenized stocks by blockchain: liquidity on every chain',
+      title: 'Tokenized stocks by chain: live liquidity',
       description: index
         ? `${seoUsd(tvl)} of tokenized-stock liquidity across ${listJoin(chains.map((c) => chain(c.id).name))}. See each chain's share of TVL and volume, its issuers, its most liquid stocks and how to trade there.`
         : 'Tokenized-stock liquidity on every chain: share of TVL and volume, issuers, stocks and how to trade.',

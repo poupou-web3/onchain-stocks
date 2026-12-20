@@ -38,7 +38,17 @@ function bps(v: number | null | undefined) {
   return v === 0 ? 'None' : `${(v / 100).toFixed(2)}%`
 }
 
-export function IssuersView({ index, records, id }: { index: MarketIndex; records: IssuerRecord[]; id: string }) {
+export function IssuersView({
+  index,
+  records,
+  id,
+  isDetail = false,
+}: {
+  index: MarketIndex
+  records: IssuerRecord[]
+  id: string
+  isDetail?: boolean
+}) {
   const rows = issuerRows(index, records)
   const sel = rows.find((r) => r.id === id) ?? rows[0]
   if (!sel) return null
@@ -99,16 +109,7 @@ export function IssuersView({ index, records, id }: { index: MarketIndex; record
         { l: 'Tokens', v: sel.deployments.toLocaleString('en-US'), s: 'Mint and redeem only' },
       ]
 
-  return (
-    <div className="flex flex-col gap-5 pb-10">
-      <div>
-        <h1 className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] sm:text-[28px]">Issuers</h1>
-        <p className="m-0 mt-1.5 max-w-[760px] text-dim">
-          A tokenized stock is a token an issuer creates to track a real share. {rows.length} issuers make them today, each with its own token,
-          rules and pools. Here is what that means, and how they differ.
-        </p>
-      </div>
-
+  const explainersSection = (
       <section aria-label="How tokenized stocks work" className="flex flex-wrap items-stretch gap-4">
         <ol className="m-0 grid min-w-0 flex-[999_1_640px] list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2">
           {EXPLAINERS.map((e, i) => (
@@ -159,8 +160,9 @@ export function IssuersView({ index, records, id }: { index: MarketIndex; record
           </div>
         )}
       </section>
+  )
 
-      {/* All issuers */}
+  const allIssuersSection = (
       <section aria-labelledby="all-h" className="overflow-hidden rounded-xl border border-line bg-surface">
         <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 pb-2 pt-4 sm:px-5">
           <h2 id="all-h" className="m-0 text-base font-semibold">
@@ -236,8 +238,9 @@ export function IssuersView({ index, records, id }: { index: MarketIndex; record
           The scale is shared, so strips compare across issuers. A pool pairing two stock tokens counts for both issuers.
         </p>
       </section>
+  )
 
-      {/* Selected issuer */}
+  const selectedIssuerSection = (
       <section aria-labelledby="issuer-h" className="overflow-hidden rounded-xl border border-line bg-surface">
         <div className="flex flex-wrap items-center gap-3.5 border-b border-row px-4 py-5 sm:px-6">
           <IssuerLogo id={sel.id} name={sel.name} size={48} />
@@ -408,6 +411,38 @@ export function IssuersView({ index, records, id }: { index: MarketIndex; record
           </div>
         </div>
       </section>
+  )
+
+  const detailIntro = hasPools
+    ? `${sel.name} tokenized stocks hold ${formatUsd(sel.tvl)} in DEX liquidity across ${plural(sel.liveStocks, 'stock')} on ${listJoin(sel.byChain.map((c) => chain(c.id).name))}.${r?.legal_claim_type ? ` Holders own ${r.legal_claim_type.charAt(0).toLowerCase()}${r.legal_claim_type.slice(1)}.` : ''}`
+    : `${sel.name} lists ${sel.deployments.toLocaleString('en-US')} tokenized stock contracts${sel.chainsListed.length ? ` on ${listJoin(sel.chainsListed.map((c) => chain(c).name))}` : ''}, minted and redeemed directly with no active DEX pools.${r?.legal_claim_type ? ` Holders own ${r.legal_claim_type.charAt(0).toLowerCase()}${r.legal_claim_type.slice(1)}.` : ''}`
+
+  return (
+    <div className="flex flex-col gap-5 pb-10">
+      <div>
+        <h1 className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] sm:text-[28px]">
+          {isDetail ? `${sel.name} tokenized stocks` : 'Issuers'}
+        </h1>
+        <p className="m-0 mt-1.5 max-w-[760px] text-dim">
+          {isDetail
+            ? detailIntro
+            : `A tokenized stock is a token an issuer creates to track a real share. ${rows.length} issuers make them today, each with its own token, rules and pools. Here is what that means, and how they differ.`}
+        </p>
+      </div>
+
+      {isDetail ? (
+        <>
+          {selectedIssuerSection}
+          {allIssuersSection}
+          {explainersSection}
+        </>
+      ) : (
+        <>
+          {explainersSection}
+          {allIssuersSection}
+          {selectedIssuerSection}
+        </>
+      )}
     </div>
   )
 }

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { absoluteUrl, buildSeoHead, faqJsonLd } from '~/lib/seo'
+import { absoluteUrl, buildSeoHead, faqJsonLd, getSiteUrl, OG_IMAGE_PATH } from '~/lib/seo'
 import { CHAIN_ORDER, chain } from '~/lib/chains'
 import { UNISWAP_INTERFACE_FEE } from '~/lib/estimate'
 import { LIQUID_VENUE_USD, THIN_VENUE_USD } from '~/lib/venues'
@@ -29,7 +29,7 @@ const FAQ = [
 export const Route = createFileRoute('/methodology')({
   head: () =>
     buildSeoHead({
-      title: 'Methodology: how Stocks 0nchain measures tokenized stock liquidity',
+      title: 'Methodology: tokenized stock liquidity',
       description:
         'Data sources, refresh cadence and definitions behind Stocks 0nchain: pool liquidity (TVL), 24h volume, reference price, venue spread, and how trade estimates rank venues.',
       path: '/methodology',
@@ -41,8 +41,12 @@ export const Route = createFileRoute('/methodology')({
           '@type': 'TechArticle',
           headline: 'How Stocks 0nchain measures tokenized stock liquidity',
           url: absoluteUrl('/methodology'),
+          mainEntityOfPage: absoluteUrl('/methodology'),
+          image: absoluteUrl(OG_IMAGE_PATH),
+          datePublished: '2026-04-01T00:00:00Z',
+          author: { '@id': `${getSiteUrl()}/#organization` },
           about: ['Tokenized stocks', 'Decentralized exchange liquidity', 'Trade cost estimation'],
-          publisher: { '@id': `${absoluteUrl('/')}#organization` },
+          publisher: { '@id': `${getSiteUrl()}/#organization` },
         },
         faqJsonLd(FAQ),
       ],

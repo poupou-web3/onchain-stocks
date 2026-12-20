@@ -49,6 +49,20 @@ export function absoluteUrl(path: string): string {
 
 type JsonLd = Record<string, unknown>
 
+/** Collapse whitespace and cap meta descriptions cleanly at a sentence or word boundary. */
+export function truncateMeta(text: string, max = 160): string {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  if (clean.length <= max) return clean
+  const slice = clean.slice(0, max - 1)
+  const sentenceEnd = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('! '), slice.lastIndexOf('? '))
+  if (sentenceEnd >= Math.floor(max * 0.65)) {
+    return slice.slice(0, sentenceEnd + 1)
+  }
+  const wordEnd = slice.lastIndexOf(' ')
+  const cut = wordEnd >= Math.floor(max * 0.5) ? slice.slice(0, wordEnd) : slice
+  return `${cut.replace(/[,;:–—-]+$/, '').trimEnd()}…`
+}
+
 export function buildSeoHead(opts: {
   title: string
   description: string
@@ -61,6 +75,7 @@ export function buildSeoHead(opts: {
 }) {
   const canonical = absoluteUrl(opts.path)
   const fullTitle = opts.title.includes(SITE_NAME) ? opts.title : `${opts.title} · ${SITE_NAME}`
+  const description = truncateMeta(opts.description, 160)
   const image = absoluteUrl(OG_IMAGE_PATH)
 
   const schemas: JsonLd[] = opts.jsonLd ? (Array.isArray(opts.jsonLd) ? [...opts.jsonLd] : [opts.jsonLd]) : []
@@ -71,12 +86,12 @@ export function buildSeoHead(opts: {
   return {
     meta: [
       { title: fullTitle },
-      { name: 'description', content: opts.description },
+      { name: 'description', content: description },
       { name: 'robots', content: opts.noindex ? 'noindex, follow' : 'index, follow, max-image-preview:large, max-snippet:-1' },
       { property: 'og:site_name', content: SITE_NAME },
       { property: 'og:type', content: opts.ogType ?? 'website' },
       { property: 'og:title', content: fullTitle },
-      { property: 'og:description', content: opts.description },
+      { property: 'og:description', content: description },
       { property: 'og:url', content: canonical },
       { property: 'og:image', content: image },
       { property: 'og:image:width', content: '1280' },
@@ -85,7 +100,7 @@ export function buildSeoHead(opts: {
       { property: 'og:locale', content: 'en_US' },
       { name: 'twitter:card', content: 'summary_large_image' },
       { name: 'twitter:title', content: fullTitle },
-      { name: 'twitter:description', content: opts.description },
+      { name: 'twitter:description', content: description },
       { name: 'twitter:image', content: image },
     ],
     links: [{ rel: 'canonical', href: canonical }],
@@ -141,7 +156,7 @@ export function siteJsonLd(): JsonLd[] {
       publisher: { '@id': `${url}/#organization` },
       potentialAction: {
         '@type': 'SearchAction',
-        target: { '@type': 'EntryPoint', urlTemplate: `${url}/stocks/{search_term_string}` },
+        target: { '@type': 'EntryPoint', urlTemplate: `${url}/?q={search_term_string}` },
         'query-input': 'required name=search_term_string',
       },
     },

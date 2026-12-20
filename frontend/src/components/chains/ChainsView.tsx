@@ -37,7 +37,17 @@ function ShareStrip({ field, chains, selected, total }: { field: 'tvl' | 'vol'; 
   )
 }
 
-export function ChainsView({ index, slug, profile }: { index: MarketIndex; slug: string; profile: ChainProfile | null }) {
+export function ChainsView({
+  index,
+  slug,
+  profile,
+  isDetail = false,
+}: {
+  index: MarketIndex
+  slug: string
+  profile: ChainProfile | null
+  isDetail?: boolean
+}) {
   const [shown, setShown] = useState(PAGE)
   const chains = activeChains(index)
   const facts = chainFacts(index, slug)
@@ -68,22 +78,7 @@ export function ChainsView({ index, slug, profile }: { index: MarketIndex; slug:
         ? 'Stocks 0nchain ranks Solana venues and opens Jupiter with the pair selected. You sign in your Solana wallet; Stocks 0nchain does not sign Solana swaps yet.'
         : `Stocks 0nchain tracks liquidity on ${m.name} for research. Trade through ${m.route}.`
 
-  return (
-    <div className="flex flex-col gap-5 pb-10">
-      <PageHeader
-        title="Chains"
-        intro="Where tokenized-stock liquidity sits. Pick a chain to see its issuers, its stocks and how to trade there."
-      >
-        <Link
-          to="/compare"
-          className="flex h-9 items-center gap-2 rounded-lg border border-strong bg-surface px-3.5 text-[13px] font-medium text-ink no-underline hover:border-focus"
-        >
-          <CompareIcon size={15} />
-          Compare chains side by side
-        </Link>
-      </PageHeader>
-
-      {/* Share of all chains */}
+  const shareSection = (
       <section aria-labelledby="share-h" className="flex flex-col gap-3.5 rounded-xl border border-line bg-surface p-4 sm:px-5 sm:py-[18px]">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="share-h" className="m-0 text-sm font-semibold">
@@ -128,8 +123,9 @@ export function ChainsView({ index, slug, profile }: { index: MarketIndex; slug:
           })}
         </nav>
       </section>
+  )
 
-      {/* Selected chain */}
+  const selectedChainSection = (
       <section aria-labelledby="chain-h" className="overflow-hidden rounded-xl border border-line bg-surface">
         <div className="flex flex-wrap items-center gap-3.5 border-b border-row px-4 py-5 sm:px-6">
           <span
@@ -260,6 +256,38 @@ export function ChainsView({ index, slug, profile }: { index: MarketIndex; slug:
           </aside>
         </div>
       </section>
+  )
+
+  return (
+    <div className="flex flex-col gap-5 pb-10">
+      <PageHeader
+        title={isDetail ? `${m.name} tokenized stocks` : 'Chains'}
+        intro={
+          isDetail
+            ? `Live tokenized-stock DEX liquidity, issuers, pools and trading routes on ${m.name} (#${facts.rank} of ${facts.chainCount} chains by TVL).`
+            : 'Where tokenized-stock liquidity sits. Pick a chain to see its issuers, its stocks and how to trade there.'
+        }
+      >
+        <Link
+          to="/compare"
+          className="flex h-9 items-center gap-2 rounded-lg border border-strong bg-surface px-3.5 text-[13px] font-medium text-ink no-underline hover:border-focus"
+        >
+          <CompareIcon size={15} />
+          Compare chains side by side
+        </Link>
+      </PageHeader>
+
+      {isDetail ? (
+        <>
+          {selectedChainSection}
+          {shareSection}
+        </>
+      ) : (
+        <>
+          {shareSection}
+          {selectedChainSection}
+        </>
+      )}
 
       {/* Stocks on this chain */}
       <section aria-labelledby="stocks-h" className="overflow-hidden rounded-xl border border-line bg-surface">

@@ -74,7 +74,7 @@ export const Route = createFileRoute('/compare')({
   head: ({ match }) => {
     const index = match.context.queryClient.getQueryData(marketQuery.queryKey)
     return buildSeoHead({
-      title: 'Compare chains for tokenized stocks: liquidity, volume and issuers',
+      title: 'Compare blockchains for tokenized stocks',
       description: index
         ? `Put up to five chains side by side: TVL, 24h volume, turnover, pools, issuers and which chain is deepest for each large stock. ${compareFaq(index)[0].a}`
         : 'Put up to five chains side by side: TVL, 24h volume, turnover, pools, issuers and which chain is deepest for each stock.',

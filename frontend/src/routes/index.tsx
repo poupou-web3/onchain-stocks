@@ -68,7 +68,7 @@ export const Route = createFileRoute('/')({
     const index = match.context.queryClient.getQueryData(marketQuery.queryKey)
     const d = index ? explorerFacts(index) : null
     return buildSeoHead({
-      title: 'Tokenized stocks: liquidity and prices on every chain',
+      title: 'Tokenized stocks: live liquidity & prices',
       description: d
         ? `${formatNumber(d.totalStocks, 0)} tokenized stocks from ${d.issuerCount} issuers on ${d.chainCount} chains. ${seoUsd(d.tvl)} in DEX liquidity and ${seoUsd(d.vol)} traded in 24 hours. Deepest chain: ${d.topChain.name} (${pct(d.topChain.tvl, d.tvl)} of TVL). Compare venues and trade at the deepest one.`
         : 'Live liquidity, 24h volume and prices for tokenized stocks from every issuer on every chain.',

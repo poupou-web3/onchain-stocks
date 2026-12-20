@@ -378,8 +378,60 @@ function getWwwRedirectResponse(request: Request, env: WorkerEnv): Response | nu
   })
 }
 
+interface WorkerExecutionContext {
+  waitUntil(promise: Promise<unknown>): void
+}
+
+interface CfCache {
+  match(request: Request): Promise<Response | undefined>
+  put(request: Request, response: Response): Promise<void>
+}
+
+function getEdgeCache(): CfCache | null {
+  const g = globalThis as { caches?: { default?: CfCache } }
+  return g.caches?.default ?? null
+}
+
+function buildSsrCacheKey(request: Request): Request {
+  const url = new URL(request.url)
+  for (const key of [...url.searchParams.keys()]) {
+    const lower = key.toLowerCase()
+    if (lower.startsWith('utm_') || lower === 'fbclid' || lower === 'gclid') {
+      url.searchParams.delete(key)
+    }
+  }
+  return new Request(url.toString(), { method: 'GET' })
+}
+
+function shouldCheckSsrCache(request: Request, pathname: string): boolean {
+  if (request.method !== 'GET') return false
+  if (pathname.startsWith('/_serverFn/')) return false
+  if (request.headers.has('authorization') || request.headers.has('cookie')) return false
+  return true
+}
+
+function isCacheableHtmlResponse(response: Response): boolean {
+  if (response.status !== 200) return false
+  const contentType = (response.headers.get('content-type') || '').toLowerCase()
+  if (!contentType.includes('text/html')) return false
+  if (response.headers.has('set-cookie')) return false
+  const cc = (response.headers.get('cache-control') || '').toLowerCase()
+  if (cc.includes('no-store') || cc.includes('private')) return false
+  return true
+}
+
+function withResponseHeader(response: Response, name: string, value: string): Response {
+  const headers = new Headers(response.headers)
+  headers.set(name, value)
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
+}
+
 export default {
-  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+  async fetch(request: Request, env: WorkerEnv, ctx?: WorkerExecutionContext): Promise<Response> {
     syncProcessEnv(env)
     const redirect = getWwwRedirectResponse(request, env)
     if (redirect) {
@@ -391,7 +443,42 @@ export default {
       return proxyToBackend(request, env)
     }
 
+    const edgeCache = getEdgeCache()
+    const canCache = Boolean(edgeCache) && shouldCheckSsrCache(request, pathname)
+    const cacheKey = canCache ? buildSsrCacheKey(request) : null
+
+    if (edgeCache && cacheKey) {
+      try {
+        const cached = await edgeCache.match(cacheKey)
+        if (cached) {
+          return withResponseHeader(cached, 'x-ssr-cache', 'HIT')
+        }
+      } catch {
+        // Fall through to live SSR on cache lookup failure
+      }
+    }
+
     const visitor = extractVisitorContext(request)
-    return ssrVisitorStorage.run(visitor, () => handler.fetch(request))
+    const response = await ssrVisitorStorage.run(visitor, () => handler.fetch(request))
+
+    if (response.status === 404) {
+      return withResponseHeader(response, 'X-Robots-Tag', 'noindex, nofollow')
+    }
+
+    if (edgeCache && cacheKey && isCacheableHtmlResponse(response)) {
+      const headers = new Headers(response.headers)
+      headers.set('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300')
+      headers.set('x-ssr-cache', 'MISS')
+      const out = new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      })
+      const putPromise = edgeCache.put(cacheKey, out.clone()).catch(() => {})
+      if (ctx) ctx.waitUntil(putPromise)
+      return out
+    }
+
+    return response
   },
 }

@@ -946,10 +946,12 @@ pub fn group_deployments_into_stocks(
     items
 }
 
-pub async fn fetch_sitemap_tickers(pool: &PgPool) -> Result<Vec<(String, DateTime<Utc>)>> {
+pub async fn fetch_sitemap_tickers(pool: &PgPool) -> Result<Vec<(String, DateTime<Utc>, bool)>> {
     let rows = sqlx::query(
         r#"
-        SELECT u.ticker, MAX(td.updated_at) AS updated_at
+        SELECT u.ticker,
+               MAX(td.updated_at) AS updated_at,
+               COALESCE(SUM(td.all_tvl_usd), 0) > 0 AS has_liquidity
         FROM underlyings u
         JOIN token_deployments td ON td.underlying_id = u.id
         JOIN chains c ON c.id = td.chain_id
@@ -963,7 +965,7 @@ pub async fn fetch_sitemap_tickers(pool: &PgPool) -> Result<Vec<(String, DateTim
 
     Ok(rows
         .into_iter()
-        .map(|r| (r.get("ticker"), r.get("updated_at")))
+        .map(|r| (r.get("ticker"), r.get("updated_at"), r.get("has_liquidity")))
         .collect())
 }
 

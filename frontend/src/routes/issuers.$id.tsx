@@ -33,7 +33,7 @@ export const Route = createFileRoute('/issuers/$id')({
       : `${plural(row.deployments, 'token')}, minted and redeemed directly (no DEX pools)`
     const description = `${row.name} tokenized stocks${row.example ? ` (e.g. ${row.example})` : ''}: ${where}. ${row.record?.legal_claim_type ? `Holders own ${row.record.legal_claim_type.charAt(0).toLowerCase()}${row.record.legal_claim_type.slice(1)}.` : ''}`.trim()
     return buildSeoHead({
-      title: `${row.name} tokenized stocks: tokens, chains, liquidity and terms`,
+      title: `${row.name} tokenized stocks: tokens & terms`,
       description: description.length > 300 ? `${description.slice(0, 297)}…` : description,
       path,
       breadcrumbs: [
@@ -73,7 +73,7 @@ function IssuerPage() {
   const row = issuerRows(index, records).find((r) => r.id === id)
   return (
     <>
-      <IssuersView index={index} records={records} id={id} />
+      <IssuersView index={index} records={records} id={id} isDetail />
       {row && <FaqSection title={`${row.name}: quick answers`} items={issuerFaq(row)} />}
     </>
   )

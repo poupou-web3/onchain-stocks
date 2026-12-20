@@ -137,14 +137,16 @@ export const Route = createFileRoute('/stocks/$ticker')({
     const venues = buildTradeVenues(loaderData)
     const f = stockFacts(loaderData, venues)
     const where = f.top ? ` Deepest: ${issuerName(f.top.issuer, f.top.issuerName)} on ${chain(f.top.chain).name}.` : ''
-    const description =
-      `${f.name} (${ticker}) trades on-chain as ${plural(f.tokens, 'token')} from ${listJoin(f.issuers.map((i) => issuerName(i)))} ` +
-      `on ${listJoin(f.chains.map((c) => chain(c).short))}: ${seoUsd(f.tvl)} pool liquidity, ${seoUsd(f.vol)} 24h volume` +
-      (f.summary.ref ? `, ${formatPrice(f.summary.ref)} per share` : '') +
-      `.${where} Compare prices, fees and dividends, then swap.`
+    const hasLiquidity = f.tvl > 0
+    const title = hasLiquidity
+      ? `${ticker} tokenized stock: price & liquidity`
+      : `${ticker} tokenized stock: contracts & issuers`
+    const description = hasLiquidity
+      ? `${f.name} (${ticker}) tokenized stock: ${seoUsd(f.tvl)} DEX liquidity, ${seoUsd(f.vol)} 24h vol${f.summary.ref ? `, ${formatPrice(f.summary.ref)}` : ''} across ${plural(f.tokens, 'token')} on ${plural(f.chains.length, 'chain')}.${where}`
+      : `${f.name} (${ticker}) has ${plural(f.tokens, 'tokenized contract')} (${listJoin(f.issuers.map((i) => issuerName(i)))} on ${listJoin(f.chains.map((c) => chain(c).short))}), with no active DEX liquidity yet. View contracts and issuer terms.`
     const path = `/stocks/${ticker}`
     return buildSeoHead({
-      title: `${ticker} tokenized stock: price, liquidity and where to trade`,
+      title,
       description,
       path,
       breadcrumbs: [{ name: ticker, path }],
@@ -275,7 +277,7 @@ function StockPage() {
           <StockAvatar ticker={ticker} logoUrl={underlying.logo_url} size="lg" />
           <div className="min-w-0 flex-1">
             <h1 className="m-0 flex flex-wrap items-baseline gap-x-2.5 text-[26px] font-semibold leading-tight tracking-[-0.02em]">
-              <span>{ticker}</span>
+              <span>{ticker}</span>{' '}
               <span className="font-medium text-dim">{facts.name}</span>
             </h1>
             <p className="m-0 mt-1.5 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted">

@@ -17,7 +17,7 @@ export const Route = createFileRoute('/issuers/')({
     const rows = index ? issuerRows(index, records) : []
     const live = rows.filter((r) => r.tvl > 0)
     return buildSeoHead({
-      title: 'Tokenized stock issuers compared: Robinhood, xStocks, Ondo, Coinbase and more',
+      title: 'Tokenized stock issuers compared',
       description: rows.length
         ? `${rows.length} issuers make tokenized stocks: ${listJoin(rows.map((r) => r.name))}. Compare their DEX liquidity (${live[0] ? `${live[0].name} leads with ${seoUsd(live[0].tvl)}` : 'live'}), chains, dividends, legal claim and who can mint.`
         : 'Compare tokenized stock issuers: liquidity, chains, dividends, legal claim and who can mint.',

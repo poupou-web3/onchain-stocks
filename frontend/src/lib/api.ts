@@ -187,7 +187,7 @@ export async function fetchHealth(): Promise<HealthResponse> {
 
 export async function fetchSitemapData(): Promise<{
   chains: string[]
-  tickers: Array<{ ticker: string; updated_at: string }>
+  tickers: Array<{ ticker: string; updated_at: string; has_liquidity?: boolean }>
 }> {
   return apiGet('/api/v1/sitemap-data')
 }

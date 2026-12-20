@@ -29,7 +29,7 @@ export const Route = createFileRoute('/chains/$slug')({
         (facts.stocks.length ? ` Most liquid: ${listJoin(facts.stocks.slice(0, 3).map((s) => s.stock.ticker))}.` : '')
       : `Tokenized stocks on ${m.name}: liquidity, issuers, stocks and how to trade.`
     return buildSeoHead({
-      title: `${m.name} tokenized stocks: liquidity, issuers and how to trade`,
+      title: `${m.name} tokenized stocks: liquidity & pools`,
       description,
       path,
       breadcrumbs: [
@@ -47,5 +47,5 @@ function ChainPage() {
   const { data: index } = useQuery(marketQuery)
   const { data: profile } = useQuery(chainProfileQuery(slug))
   if (!index) return null
-  return <ChainsView index={index} slug={slug} profile={profile ?? null} />
+  return <ChainsView index={index} slug={slug} profile={profile ?? null} isDetail />
 }

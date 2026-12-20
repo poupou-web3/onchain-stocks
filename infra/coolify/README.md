@@ -150,7 +150,23 @@ rm -f /tmp/pubsub-sa.json
 
 ---
 
-## Step 6: Configure Coolify v4 (4 Resources)
+## Step 6: Configure Coolify v4 (Zero-UI Automated Option)
+
+On a fresh server, enable **Settings → Advanced → API Access** (`ON`), create a **Coolify API Token** (`read` + `write` + `deploy`), then create & configure **all 4 resources** (`platform`, `monitoring`, `stockchain-api`, `stockchain-indexer`) with a single idempotent command:
+
+```bash
+COOLIFY_URL=https://ops-coolify.0nchain.dev \
+COOLIFY_API_TOKEN="<token>" \
+CF_ACCESS_CLIENT_ID="<id>" \
+CF_ACCESS_CLIENT_SECRET="<secret>" \
+OUTPUT_ENV_FILE=/tmp/stockchain-coolify.env \
+./infra/coolify/bootstrap-coolify.sh
+```
+Pass optional app env vars (e.g. `TUNNEL_TOKEN`, `GRAFANA_ADMIN_PASSWORD`, `DATABASE_URL`, `ORIGIN_API_HOSTNAME`, `ORIGIN_SHARED_SECRET`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) to populate everything in one shot — and set `DEPLOY_NOW=true` to trigger all 4 deployments in order.
+
+For ongoing CI/CD, `.github/workflows/deploy-prod.yml` automatically syncs `stockchain-api` and `stockchain-indexer` env vars, domains, ports, and memory limits on every deploy (and optionally syncs `platform` + `monitoring` when dispatched with `sync_infra=true`).
+
+### Manual Reference (if not using `bootstrap-coolify.sh`)
 
 1. Open Coolify temporarily via SSH port-forward:
    ```bash

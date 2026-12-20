@@ -9,6 +9,10 @@ on:
         description: 'Deploy Hetzner only (skip Cloudflare Worker cutover)'
         type: boolean
         default: false
+      sync_infra:
+        description: 'Also sync env vars & redeploy Coolify platform + monitoring stacks'
+        type: boolean
+        default: false
 
 concurrency:
   group: deploy-prod
@@ -143,6 +147,17 @@ jobs:
           GCP_PUBSUB_TOPIC: ${{ secrets.GCP_PUBSUB_TOPIC }}
           GCP_SERVICE_ACCOUNT_JSON_B64: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON_B64 }}
           SOLANA_RPC_URL: ${{ secrets.SOLANA_RPC_URL }}
+          SYNC_INFRA: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_infra }}
+          COOLIFY_PLATFORM_UUID: ${{ secrets.COOLIFY_PLATFORM_UUID }}
+          COOLIFY_MONITORING_UUID: ${{ secrets.COOLIFY_MONITORING_UUID }}
+          TUNNEL_TOKEN: ${{ secrets.TUNNEL_TOKEN }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+          DRPC_API_KEY: ${{ secrets.DRPC_API_KEY }}
+          GRAFANA_DOMAIN: ${{ vars.GRAFANA_DOMAIN || 'ops-grafana.0nchain.dev' }}
+          GRAFANA_ADMIN_USER: ${{ vars.GRAFANA_ADMIN_USER || 'admin' }}
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           LOG_LEVEL: ${{ vars.RUST_LOG_LEVEL || 'info' }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
@@ -263,11 +278,15 @@ jobs:
             "docker_registry_image_tag": os.environ["IMAGE_TAG"],
             "domains": "http://" + os.environ["ORIGIN_HOST"],
             "ports_exposes": "8080",
+            "limits_memory": "384m",
+            "limits_memory_reservation": "128m",
             "health_check_enabled": False,
           }))')"
 
           INDEXER_PATCH_JSON="$(python3 -c 'import json, os; print(json.dumps({
             "docker_registry_image_tag": os.environ["IMAGE_TAG"],
+            "limits_memory": "512m",
+            "limits_memory_reservation": "64m",
             "health_check_enabled": False,
           }))')"
 
@@ -315,6 +334,55 @@ jobs:
 
           deploy_and_wait "stockchain-api" "${COOLIFY_API_UUID}" "${API_ENVS_JSON}" "${API_PATCH_JSON}"
           deploy_and_wait "stockchain-indexer" "${COOLIFY_INDEXER_UUID}" "${INDEXER_ENVS_JSON}" "${INDEXER_PATCH_JSON}"
+
+          if [ "${SYNC_INFRA}" = "true" ]; then
+            if [ -n "${COOLIFY_PLATFORM_UUID:-}" ] && [ -n "${TUNNEL_TOKEN:-}" ]; then
+              echo "::add-mask::${COOLIFY_PLATFORM_UUID}"
+              PLATFORM_ENVS_JSON="$(python3 - <<'PY'
+          import json, os
+
+          def env_entry(k, v):
+              return {"key": k, "value": v, "is_literal": True, "is_multiline": False, "is_preview": False}
+
+          items = [("TUNNEL_TOKEN", os.environ["TUNNEL_TOKEN"])]
+          for k in ("ALCHEMY_API_KEY", "DRPC_API_KEY"):
+              val = os.environ.get(k, "").strip()
+              if val:
+                  items.append((k, val))
+          print(json.dumps({"data": [env_entry(k, v) for k, v in items]}))
+          PY
+              )"
+              deploy_and_wait "platform" "${COOLIFY_PLATFORM_UUID}" "${PLATFORM_ENVS_JSON}" '{"is_preserve_repository_enabled":true}'
+            else
+              echo "Skipping platform sync (COOLIFY_PLATFORM_UUID or TUNNEL_TOKEN not set)"
+            fi
+
+            if [ -n "${COOLIFY_MONITORING_UUID:-}" ] && [ -n "${GRAFANA_ADMIN_PASSWORD:-}" ]; then
+              echo "::add-mask::${COOLIFY_MONITORING_UUID}"
+              MONITORING_ENVS_JSON="$(python3 - <<'PY'
+          import json, os
+
+          def env_entry(k, v):
+              return {"key": k, "value": v, "is_literal": True, "is_multiline": False, "is_preview": False}
+
+          items = [
+              ("GRAFANA_DOMAIN", os.environ.get("GRAFANA_DOMAIN") or "ops-grafana.0nchain.dev"),
+              ("GRAFANA_ADMIN_USER", os.environ.get("GRAFANA_ADMIN_USER") or "admin"),
+              ("GRAFANA_ADMIN_PASSWORD", os.environ["GRAFANA_ADMIN_PASSWORD"]),
+              ("SITE_URL", os.environ["SITE_URL"]),
+          ]
+          for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+              val = os.environ.get(k, "").strip()
+              if val:
+                  items.append((k, val))
+          print(json.dumps({"data": [env_entry(k, v) for k, v in items]}))
+          PY
+              )"
+              deploy_and_wait "monitoring" "${COOLIFY_MONITORING_UUID}" "${MONITORING_ENVS_JSON}" '{"is_preserve_repository_enabled":true}'
+            else
+              echo "Skipping monitoring sync (COOLIFY_MONITORING_UUID or GRAFANA_ADMIN_PASSWORD not set)"
+            fi
+          fi
 
   deploy-worker:
     needs: deploy-hetzner

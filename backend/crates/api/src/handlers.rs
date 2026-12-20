@@ -585,6 +585,8 @@ pub async fn trigger_sync(
         let _guard = guard;
         if let Err(err) = state.sync.sync_all().await {
             tracing::error!(%err, "Admin sync failed");
+        } else {
+            state.response_cache.invalidate_all();
         }
     });
 

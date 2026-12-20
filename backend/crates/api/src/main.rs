@@ -1,5 +1,6 @@
 use api::agent_handlers;
 use api::analytics::{self, AnalyticsPublisher};
+use api::cache::{self, ResponseCache};
 use api::discovery;
 use api::handlers;
 use api::hedera_ledger::{self, HederaLedgerClient, HederaLedgerConfig};
@@ -309,6 +310,7 @@ async fn main() -> anyhow::Result<()> {
 
     let x402 = X402Service::new(x402_config);
     let hedera_ledger = HederaLedgerClient::new(HederaLedgerConfig::from_env());
+    let response_cache = ResponseCache::from_env();
 
     let state = AppState {
         pool: pool.clone(),
@@ -328,6 +330,7 @@ async fn main() -> anyhow::Result<()> {
         x402,
         hedera_ledger,
         rate_limiter: RateLimiter::new(),
+        response_cache: response_cache.clone(),
     };
 
     // Optional periodic background refresh loop (disabled on Cloud Run; handled by Cloud Run Jobs)
@@ -559,6 +562,10 @@ async fn main() -> anyhow::Result<()> {
         .on_response(DefaultOnResponse::new().level(Level::DEBUG));
 
     let app = app
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            cache::response_cache_middleware,
+        ))
         .route_layer(middleware::from_fn(cache_control_middleware))
         .route_layer(middleware::from_fn(api_metrics::http_metrics_middleware))
         .route_layer(middleware::from_fn_with_state(
@@ -577,9 +584,15 @@ async fn main() -> anyhow::Result<()> {
     let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
     let metrics_task = (metrics_port > 0).then(|| {
         let mut rx = shutdown_tx.subscribe();
-        api_metrics::spawn_metrics_server(metrics_port, metrics_handle, pool.clone(), async move {
-            let _ = rx.wait_for(|v| *v).await;
-        })
+        api_metrics::spawn_metrics_server(
+            metrics_port,
+            metrics_handle,
+            pool.clone(),
+            response_cache,
+            async move {
+                let _ = rx.wait_for(|v| *v).await;
+            },
+        )
     });
 
     let signal_tx = shutdown_tx.clone();

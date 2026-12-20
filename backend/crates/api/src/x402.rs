@@ -1928,6 +1928,7 @@ mod tests {
                 },
             ),
             rate_limiter: RateLimiter::new(),
+            response_cache: crate::cache::ResponseCache::disabled(),
         };
 
         let app = Router::new()

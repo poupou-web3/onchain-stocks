@@ -254,7 +254,7 @@ platform_uuid = ensure_compose_app("platform", "/infra/coolify/platform.compose.
 monitoring_uuid = ensure_compose_app("monitoring", "/infra/monitoring/docker-compose.yml", "3000")
 
 api_patch = {
-    "limits_memory": "384m",
+    "limits_memory": "512m",
     "limits_memory_reservation": "128m",
     "health_check_enabled": False,
 }

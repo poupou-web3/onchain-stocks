@@ -280,7 +280,7 @@ jobs:
             "docker_registry_image_tag": os.environ["IMAGE_TAG"],
             "domains": "http://" + os.environ["ORIGIN_HOST"],
             "ports_exposes": "8080",
-            "limits_memory": "384m",
+            "limits_memory": "512m",
             "limits_memory_reservation": "128m",
             "health_check_enabled": False,
           }))')"

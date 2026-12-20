@@ -138,6 +138,24 @@
       "gridPos": { "h": 7, "w": 12, "x": 12, "y": 28 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [{ "expr": "sum by (route, result) (rate(stockchain_x402_requests_total[5m]))", "legendFormat": "{{route}} · {{result}}", "refId": "A" }]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Response Cache (hit / miss / bypass)",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 35 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum by (result) (rate(stockchain_cache_requests_total[5m]))", "legendFormat": "{{result}}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "reqps" } }
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Response Cache Memory (bytes)",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 35 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "stockchain_cache_weighted_bytes", "legendFormat": "weighted bytes", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
     }
   ]
 }

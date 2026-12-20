@@ -1,4 +1,5 @@
 use crate::analytics::classify_caller;
+use crate::cache::ResponseCache;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{MatchedPath, Request, State};
@@ -21,6 +22,7 @@ const HTTP_DURATION_BUCKETS: &[f64] = &[
 struct MetricsState {
     handle: PrometheusHandle,
     pool: PgPool,
+    cache: ResponseCache,
 }
 
 struct InFlightGuard {
@@ -119,6 +121,8 @@ async fn scrape_handler(State(state): State<MetricsState>) -> impl IntoResponse 
     metrics::gauge!("stockchain_db_pool_connections", "state" => "total").set(total);
     metrics::gauge!("stockchain_db_pool_connections", "state" => "idle").set(idle);
     metrics::gauge!("stockchain_db_pool_connections", "state" => "active").set(active);
+    metrics::gauge!("stockchain_cache_entries").set(state.cache.entry_count() as f64);
+    metrics::gauge!("stockchain_cache_weighted_bytes").set(state.cache.weighted_size() as f64);
 
     (
         StatusCode::OK,
@@ -134,13 +138,18 @@ pub fn spawn_metrics_server(
     port: u16,
     handle: PrometheusHandle,
     pool: PgPool,
+    cache: ResponseCache,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let addr: SocketAddr = ([0, 0, 0, 0], port).into();
         let app = Router::new()
             .route("/metrics", get(scrape_handler))
-            .with_state(MetricsState { handle, pool });
+            .with_state(MetricsState {
+                handle,
+                pool,
+                cache,
+            });
 
         let listener = match tokio::net::TcpListener::bind(addr).await {
             Ok(l) => l,

@@ -1,4 +1,5 @@
 use crate::analytics::AnalyticsPublisher;
+use crate::cache::ResponseCache;
 use crate::hedera_ledger::HederaLedgerClient;
 use crate::turnstile::TurnstileService;
 use crate::x402::{RateLimiter, X402Service};
@@ -28,4 +29,5 @@ pub struct AppState {
     pub x402: X402Service,
     pub hedera_ledger: HederaLedgerClient,
     pub rate_limiter: RateLimiter,
+    pub response_cache: ResponseCache,
 }

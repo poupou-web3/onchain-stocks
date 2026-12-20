@@ -1,5 +1,6 @@
 pub mod agent_handlers;
 pub mod analytics;
+pub mod cache;
 pub mod discovery;
 pub mod handlers;
 pub mod hedera_ledger;

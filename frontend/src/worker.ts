@@ -165,6 +165,7 @@ const PROXY_REQ_HEADERS = [
 const PROXY_RES_HEADERS = [
   'content-type',
   'cache-control',
+  'x-cache',
   'link',
   'access-control-allow-origin',
   'access-control-allow-methods',

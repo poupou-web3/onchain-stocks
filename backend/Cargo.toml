@@ -24,6 +24,7 @@ dotenvy = "0.15"
 hex = "0.4"
 metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.16", default-features = false }
+moka = { version = "0.12", features = ["future"] }
 pkcs8 = { version = "0.10", features = ["pem"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
 rsa = { version = "0.9", features = ["sha2"] }

@@ -19,6 +19,7 @@ hex.workspace = true
 indexer = { path = "../indexer" }
 metrics.workspace = true
 metrics-exporter-prometheus.workspace = true
+moka.workspace = true
 pkcs8.workspace = true
 reqwest.workspace = true
 rpc = { path = "../rpc" }

@@ -71,6 +71,18 @@ fn parse_opt_f64(val: &Option<String>) -> Option<f64> {
         .and_then(|s| s.parse::<f64>().ok())
 }
 
+fn canonical_underlying_ticker(symbol: &str, isin: Option<&str>) -> String {
+    let raw = symbol.trim().to_uppercase();
+    if raw == "SATS"
+        && isin
+            .map(str::trim)
+            .is_some_and(|i| i.eq_ignore_ascii_case("US2787681061"))
+    {
+        return "ECHO".to_string();
+    }
+    raw
+}
+
 pub struct RobinhoodChainAdapter {
     http: Client,
 }
@@ -129,7 +141,8 @@ impl CatalogAdapter for RobinhoodChainAdapter {
                 continue;
             };
 
-            let ticker = asset.token_symbol.trim().to_uppercase();
+            let raw_ticker = asset.token_symbol.trim().to_uppercase();
+            let ticker = canonical_underlying_ticker(&asset.token_symbol, asset.isin.as_deref());
             let clean_name = asset
                 .token_name
                 .split('•')
@@ -139,7 +152,7 @@ impl CatalogAdapter for RobinhoodChainAdapter {
                 .unwrap_or(&asset.token_name)
                 .to_string();
 
-            let quote = quotes_by_sym.get(&ticker);
+            let quote = quotes_by_sym.get(&raw_ticker);
             let instrument_type = if clean_name.to_uppercase().contains("ETF")
                 || matches!(ticker.as_str(), "SPY" | "QQQ" | "VOO" | "VTI" | "IWM" | "GLD" | "SLV" | "TLT" | "DIA")
             {
@@ -197,5 +210,31 @@ impl CatalogAdapter for RobinhoodChainAdapter {
         }
 
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_echostar_legacy_sats_ticker_to_echo() {
+        assert_eq!(
+            canonical_underlying_ticker("SATS", Some("US2787681061")),
+            "ECHO"
+        );
+        assert_eq!(
+            canonical_underlying_ticker("sats", Some("us2787681061")),
+            "ECHO"
+        );
+        assert_eq!(
+            canonical_underlying_ticker("SATS", Some("US8629454096")),
+            "SATS"
+        );
+        assert_eq!(canonical_underlying_ticker("SATS", None), "SATS");
+        assert_eq!(
+            canonical_underlying_ticker("NVDA", Some("US67066G1040")),
+            "NVDA"
+        );
     }
 }

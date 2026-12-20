@@ -50,6 +50,14 @@ impl BackpackSolanaAdapter {
         let base = s.strip_suffix(".US").or_else(|| s.strip_suffix(".us")).unwrap_or(s);
         base.to_uppercase()
     }
+
+    fn canonical_underlying_ticker(asset: &str, name: &str) -> String {
+        let ticker = Self::normalize_ticker(asset);
+        if ticker == "SATS" && name.to_ascii_lowercase().contains("echostar") {
+            return "ECHO".to_string();
+        }
+        ticker
+    }
 }
 
 #[async_trait]
@@ -111,13 +119,13 @@ impl CatalogAdapter for BackpackSolanaAdapter {
                 continue;
             };
 
-            let ticker = Self::normalize_ticker(&sec.asset);
             let name = asset
                 .display_name
                 .as_deref()
                 .filter(|s| !s.is_empty())
                 .unwrap_or(&sec.name)
                 .to_string();
+            let ticker = Self::canonical_underlying_ticker(&sec.asset, &name);
 
             let instrument_type = if name.to_uppercase().contains("ETF")
                 || name.to_uppercase().contains("TRUST")
@@ -176,5 +184,26 @@ impl CatalogAdapter for BackpackSolanaAdapter {
 
         info!(rows = out.len(), "Fetched Backpack Securities Solana catalog");
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_echostar_legacy_sats_ticker_to_echo() {
+        assert_eq!(
+            BackpackSolanaAdapter::canonical_underlying_ticker("SATS.US", "EchoStar Corporation"),
+            "ECHO"
+        );
+        assert_eq!(
+            BackpackSolanaAdapter::canonical_underlying_ticker("SATS.US", "Strive SATS Preferred"),
+            "SATS"
+        );
+        assert_eq!(
+            BackpackSolanaAdapter::canonical_underlying_ticker("NVDA.US", "NVIDIA Corporation"),
+            "NVDA"
+        );
     }
 }

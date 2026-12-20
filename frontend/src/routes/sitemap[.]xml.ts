@@ -33,6 +33,7 @@ export const Route = createFileRoute('/sitemap.xml')({
         const urls: string[] = [
           url(`${site}/`, 'hourly', '1.0'),
           url(`${site}/trade`, 'hourly', '0.95'),
+          url(`${site}/guides/how-to-trade-stocks-on-chain`, 'daily', '0.9'),
           url(`${site}/agents`, 'daily', '0.9'),
           url(`${site}/chains`, 'hourly', '0.9'),
           url(`${site}/compare`, 'daily', '0.7'),

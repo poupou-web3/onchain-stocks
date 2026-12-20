@@ -150,7 +150,10 @@ function TradePage() {
       <h1 className="m-0 text-[26px] font-semibold tracking-[-0.02em] sm:text-[28px]">Trade</h1>
       <p className="m-0 mb-5 mt-1.5 max-w-[760px] text-dim">
         Swap tokenized stocks on every chain. Non-custodial: your wallet signs every trade. Venues are ranked by what you receive after fees and
-        price impact.
+        price impact.{' '}
+        <Link to="/guides/how-to-trade-stocks-on-chain" className="whitespace-nowrap text-ink underline-offset-2 hover:underline">
+          New? Read the quick guide →
+        </Link>
       </p>
 
       <nav aria-label="Filter by chain" className="no-scrollbar -mx-4 mb-[18px] flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0">

@@ -101,6 +101,7 @@ export const Route = createFileRoute('/llms.txt')({
           `- [Explorer](${site}/): every tokenized stock with liquidity, filterable by chain and issuer, with prices, 24h volume and TVL by chain.`,
           `- [Stock pages](${site}/stocks/TSLA): one per stock, e.g. TSLA. Reference price, price history, venues ranked for a trade size, pools, dividends, issuer rules and contract addresses.`,
           `- [Trade](${site}/trade): pick a stock and a venue; EVM swaps sign through the official Uniswap contracts, Solana trades open in Jupiter.`,
+          `- [Guide: how to trade stocks on-chain](${site}/guides/how-to-trade-stocks-on-chain): comparison of DEXs, wallet swaps, issuer mint/redeem, CEXs and perps, plus a 5-step self-custody checklist, live venue depth snapshot and key risks.`,
           `- [Chains](${site}/chains): share of liquidity and volume by chain, each chain’s issuers and stocks, and how to trade there.`,
           `- [Compare chains](${site}/compare): two to five chains side by side, and which is deepest for each large stock.`,
           `- [Issuers](${site}/issuers): how tokenized stocks work, and each issuer’s legal claim, custody, minting access, fees and dividends.`,

@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ApiHttpError, fetchStockDetail, fetchStockHistory } from '~/lib/api'
 import type { DexPoolView, StockDetailResponse } from '~/lib/types'
 import { useFavorites } from '~/lib/favorites'
-import { formatPrice, formatRelativeTime, formatUsd } from '~/lib/format'
+import { formatPrice, formatRelativeTime, formatUsd, plural } from '~/lib/format'
 import { absoluteUrl, buildSeoHead, faqJsonLd, seoUsd } from '~/lib/seo'
 import { chain, sortChainIds } from '~/lib/chains'
 import { issuerName, issuerRank } from '~/lib/issuers'
@@ -87,14 +87,14 @@ function stockFacts(detail: StockDetailResponse, venues: TradeVenue[]): StockFac
     faq.push({
       q: `Where is tokenized ${ticker} most liquid?`,
       a:
-        `${issuerName(top.issuer, top.issuerName)}'s ${top.symbol} on ${chain(top.chain).name} holds ${seoUsd(top.tvl)} across ${top.pools} pools, ` +
+        `${issuerName(top.issuer, top.issuerName)}'s ${top.symbol} on ${chain(top.chain).name} holds ${seoUsd(top.tvl)} across ${plural(top.pools, 'pool')}, ` +
         `${Math.round(topShare * 100)}% of all on-chain ${ticker} liquidity.` +
         (second ? ` Next is ${issuerName(second.issuer, second.issuerName)} on ${chain(second.chain).name} with ${seoUsd(second.tvl)}.` : ''),
     })
   }
   faq.push({
     q: `How many tokenized versions of ${ticker} exist?`,
-    a: `${active.length} tokens from ${issuers.length} issuer${issuers.length === 1 ? '' : 's'} (${listJoin(issuerNames)}) on ${listJoin(chainNames)}. ${liveVenues} of them trade in at least one DEX pool.`,
+    a: `${plural(active.length, 'token')} from ${plural(issuers.length, 'issuer')} (${listJoin(issuerNames)}) on ${listJoin(chainNames)}. ${liveVenues} of them trade${liveVenues === 1 ? 's' : ''} in at least one DEX pool.`,
   })
   if (summary.spreadBps != null && summary.min != null && summary.max != null) {
     faq.push({
@@ -138,7 +138,7 @@ export const Route = createFileRoute('/stocks/$ticker')({
     const f = stockFacts(loaderData, venues)
     const where = f.top ? ` Deepest: ${issuerName(f.top.issuer, f.top.issuerName)} on ${chain(f.top.chain).name}.` : ''
     const description =
-      `${f.name} (${ticker}) trades on-chain as ${f.tokens} tokens from ${listJoin(f.issuers.map((i) => issuerName(i)))} ` +
+      `${f.name} (${ticker}) trades on-chain as ${plural(f.tokens, 'token')} from ${listJoin(f.issuers.map((i) => issuerName(i)))} ` +
       `on ${listJoin(f.chains.map((c) => chain(c).short))}: ${seoUsd(f.tvl)} pool liquidity, ${seoUsd(f.vol)} 24h volume` +
       (f.summary.ref ? `, ${formatPrice(f.summary.ref)} per share` : '') +
       `.${where} Compare prices, fees and dividends, then swap.`
@@ -173,7 +173,6 @@ export const Route = createFileRoute('/stocks/$ticker')({
                 contactType: 'issuer documentation',
                 url: issuerUrl,
               },
-              address: 'See issuer documentation',
             }
           }),
           ...(f.summary.ref ? { offers: { '@type': 'Offer', price: f.summary.ref.toFixed(2), priceCurrency: 'USD' } } : {}),

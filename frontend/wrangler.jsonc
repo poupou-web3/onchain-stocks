@@ -11,6 +11,10 @@
     {
       "pattern": "stocks.0nchain.dev",
       "custom_domain": true
+    },
+    {
+      "pattern": "www.stocks.0nchain.dev",
+      "custom_domain": true
     }
   ],
   "vars": {

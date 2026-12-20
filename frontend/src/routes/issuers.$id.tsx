@@ -30,7 +30,7 @@ export const Route = createFileRoute('/issuers/$id')({
     }
     const where = row.byChain.length
       ? `${seoUsd(row.tvl)} of DEX liquidity across ${plural(row.liveStocks, 'stock')} on ${listJoin(row.byChain.map((c) => chain(c.id).name))}`
-      : `${row.deployments.toLocaleString('en-US')} tokens, minted and redeemed directly (no DEX pools)`
+      : `${plural(row.deployments, 'token')}, minted and redeemed directly (no DEX pools)`
     const description = `${row.name} tokenized stocks${row.example ? ` (e.g. ${row.example})` : ''}: ${where}. ${row.record?.legal_claim_type ? `Holders own ${row.record.legal_claim_type.charAt(0).toLowerCase()}${row.record.legal_claim_type.slice(1)}.` : ''}`.trim()
     return buildSeoHead({
       title: `${row.name} tokenized stocks: tokens, chains, liquidity and terms`,
@@ -56,7 +56,6 @@ export const Route = createFileRoute('/issuers/$id')({
               contactType: 'issuer documentation',
               url: issuerUrl,
             },
-            address: 'See issuer documentation',
           }
         })(),
         faqJsonLd(issuerFaq(row)),

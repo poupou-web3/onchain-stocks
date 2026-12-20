@@ -353,9 +353,38 @@ async function proxyToBackend(request: Request, env: WorkerEnv): Promise<Respons
   }
 }
 
+function getWwwRedirectResponse(request: Request, env: WorkerEnv): Response | null {
+  const url = new URL(request.url)
+  const hostname = url.hostname.toLowerCase()
+  if (!hostname.startsWith('www.')) return null
+
+  const configured = (env.SITE_URL || env.VITE_SITE_URL || 'https://stocks.0nchain.dev').trim()
+  let canonical: URL
+  try {
+    canonical = new URL(configured)
+  } catch {
+    return null
+  }
+  const canonicalHost = canonical.hostname.toLowerCase()
+  if (hostname !== `www.${canonicalHost}`) return null
+
+  const target = new URL(`${url.pathname}${url.search}`, canonical.origin)
+  return new Response(null, {
+    status: request.method === 'GET' || request.method === 'HEAD' ? 301 : 308,
+    headers: {
+      Location: target.toString(),
+      'Cache-Control': 'public, max-age=3600',
+    },
+  })
+}
+
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     syncProcessEnv(env)
+    const redirect = getWwwRedirectResponse(request, env)
+    if (redirect) {
+      return redirect
+    }
     const { pathname } = new URL(request.url)
 
     if (isBackendPath(pathname)) {

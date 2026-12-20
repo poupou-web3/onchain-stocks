@@ -249,6 +249,7 @@ function SiteFooter() {
           <Link to="/compare" className="hover:text-ink">Compare chains</Link>
           <Link to="/chains" className="hover:text-ink">Chains</Link>
           <Link to="/issuers" className="hover:text-ink">Issuers</Link>
+          <Link to="/guides/how-to-trade-stocks-on-chain" className="hover:text-ink">Guide</Link>
           <Link to="/methodology" className="hover:text-ink">Methodology</Link>
           <a href="/sitemap.xml" className="hover:text-ink">Sitemap</a>
           <a href="/llms.txt" className="hover:text-ink">llms.txt</a>

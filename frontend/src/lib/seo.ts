@@ -129,7 +129,6 @@ export function siteJsonLd(): JsonLd[] {
         contactType: 'technical support',
         url: `${url}/agents`,
       },
-      address: 'Global (online)',
     },
     {
       '@context': 'https://schema.org',

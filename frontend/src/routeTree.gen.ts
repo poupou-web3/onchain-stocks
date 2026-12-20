@@ -20,6 +20,7 @@ import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as TradeRouteImport } from './routes/trade'
 import { Route as ChainsIndexRouteImport } from './routes/chains.index'
 import { Route as ChainsSlugRouteImport } from './routes/chains.$slug'
+import { Route as GuidesHowToTradeStocksOnChainRouteImport } from './routes/guides.how-to-trade-stocks-on-chain'
 import { Route as IssuersIndexRouteImport } from './routes/issuers.index'
 import { Route as IssuersIdRouteImport } from './routes/issuers.$id'
 import { Route as StocksTickerRouteImport } from './routes/stocks.$ticker'
@@ -79,6 +80,12 @@ const ChainsSlugRoute = ChainsSlugRouteImport.update({
   path: '/chains/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
+const GuidesHowToTradeStocksOnChainRoute =
+  GuidesHowToTradeStocksOnChainRouteImport.update({
+    id: '/guides/how-to-trade-stocks-on-chain',
+    path: '/guides/how-to-trade-stocks-on-chain',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const IssuersIndexRoute = IssuersIndexRouteImport.update({
   id: '/issuers/',
   path: '/issuers/',
@@ -106,6 +113,7 @@ export interface FileRoutesByFullPath {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/trade': typeof TradeRoute
   '/chains/$slug': typeof ChainsSlugRoute
+  '/guides/how-to-trade-stocks-on-chain': typeof GuidesHowToTradeStocksOnChainRoute
   '/issuers/$id': typeof IssuersIdRoute
   '/stocks/$ticker': typeof StocksTickerRoute
   '/chains/': typeof ChainsIndexRoute
@@ -122,6 +130,7 @@ export interface FileRoutesByTo {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/trade': typeof TradeRoute
   '/chains/$slug': typeof ChainsSlugRoute
+  '/guides/how-to-trade-stocks-on-chain': typeof GuidesHowToTradeStocksOnChainRoute
   '/issuers/$id': typeof IssuersIdRoute
   '/stocks/$ticker': typeof StocksTickerRoute
   '/chains': typeof ChainsIndexRoute
@@ -139,6 +148,7 @@ export interface FileRoutesById {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/trade': typeof TradeRoute
   '/chains/$slug': typeof ChainsSlugRoute
+  '/guides/how-to-trade-stocks-on-chain': typeof GuidesHowToTradeStocksOnChainRoute
   '/issuers/$id': typeof IssuersIdRoute
   '/stocks/$ticker': typeof StocksTickerRoute
   '/chains/': typeof ChainsIndexRoute
@@ -157,6 +167,7 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/trade'
     | '/chains/$slug'
+    | '/guides/how-to-trade-stocks-on-chain'
     | '/issuers/$id'
     | '/stocks/$ticker'
     | '/chains/'
@@ -173,6 +184,7 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/trade'
     | '/chains/$slug'
+    | '/guides/how-to-trade-stocks-on-chain'
     | '/issuers/$id'
     | '/stocks/$ticker'
     | '/chains'
@@ -189,6 +201,7 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/trade'
     | '/chains/$slug'
+    | '/guides/how-to-trade-stocks-on-chain'
     | '/issuers/$id'
     | '/stocks/$ticker'
     | '/chains/'
@@ -206,6 +219,7 @@ export interface RootRouteChildren {
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   TradeRoute: typeof TradeRoute
   ChainsSlugRoute: typeof ChainsSlugRoute
+  GuidesHowToTradeStocksOnChainRoute: typeof GuidesHowToTradeStocksOnChainRoute
   IssuersIdRoute: typeof IssuersIdRoute
   StocksTickerRoute: typeof StocksTickerRoute
   ChainsIndexRoute: typeof ChainsIndexRoute
@@ -291,6 +305,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChainsSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/guides/how-to-trade-stocks-on-chain': {
+      id: '/guides/how-to-trade-stocks-on-chain'
+      path: '/guides/how-to-trade-stocks-on-chain'
+      fullPath: '/guides/how-to-trade-stocks-on-chain'
+      preLoaderRoute: typeof GuidesHowToTradeStocksOnChainRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/issuers/': {
       id: '/issuers/'
       path: '/issuers'
@@ -326,6 +347,7 @@ const rootRouteChildren: RootRouteChildren = {
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   TradeRoute: TradeRoute,
   ChainsSlugRoute: ChainsSlugRoute,
+  GuidesHowToTradeStocksOnChainRoute: GuidesHowToTradeStocksOnChainRoute,
   IssuersIdRoute: IssuersIdRoute,
   StocksTickerRoute: StocksTickerRoute,
   ChainsIndexRoute: ChainsIndexRoute,

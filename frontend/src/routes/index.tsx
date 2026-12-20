@@ -384,7 +384,7 @@ function ExplorerPage() {
                   <span>
                     {hasPools
                       ? plural(t!.liveStocks, 'stock')
-                      : `${formatNumber(meta.deployments, 0)} tokens · no pools${id === 'dinari' ? ', KYC' : ''}`}
+                      : `${plural(meta.deployments, 'token')} · no pools${id === 'dinari' ? ', KYC' : ''}`}
                   </span>
                   <span className="flex items-center gap-[3px]">
                     {chainsHere.map((c) => (

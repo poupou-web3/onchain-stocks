@@ -170,39 +170,17 @@ rm -f /tmp/pubsub-sa.json
    - Open `https://ops-grafana.0nchain.dev` and confirm all 5 dashboards load + test Telegram contact point.
 5. **Create Coolify Resource 3 — `stockchain-api` (Standalone Docker Image App — enables rolling updates!):**
    - Image: `ghcr.io/<owner>/<repo>/backend`, Tag: `prod` (overridden by CI to immutable `:<sha>`).
-   - Port Exposes: `8080`
-   - Domains: **`http://<ORIGIN_API_HOSTNAME>`** (use `http://`, NOT `https://`, so Traefik does not emit 301 redirects back through `cloudflared` — `frontend/src/worker.ts` rejects 3xx as 502).
-   - Healthcheck: **Enabled** (uses built-in Dockerfile `HEALTHCHECK CMD ["/usr/local/bin/api", "--healthcheck"]`).
+   - Port Exposes: `8080`, Domains: **`http://<ORIGIN_API_HOSTNAME>`** (use `http://`, NOT `https://`, so Traefik does not emit 301 redirects back through `cloudflared` — `frontend/src/worker.ts` rejects 3xx as 502).
+   - Coolify HTTP Healthcheck toggle: **OFF** (the distroless image bakes in its own native `HEALTHCHECK CMD ["/usr/local/bin/api", "--healthcheck"]`; Coolify's HTTP check injects `curl`/`wget` which aren't in distroless).
    - Do **NOT** set a fixed container name or bind host ports (required for rolling zero-downtime swaps).
    - Memory limit: `384m`
-   - Required env vars:
-     - `DATABASE_URL` (Supabase session pooler URL)
-     - `SERVICE_MODE=all`
-     - `SITE_URL=https://stocks.0nchain.dev`
-     - `TRUST_PROXY=true`
-     - `ENABLE_BACKGROUND_SYNC=false`
-     - `SKIP_MIGRATIONS=true`
-     - `DB_MAX_CONNECTIONS=5`
-     - `METRICS_PORT=9091`
-     - `ERPC_BASE_URL=http://stockchain-erpc:4000/main/evm`
-     - `LOG_FORMAT=json`
-     - `RUST_LOG=info`
-     - `ORIGIN_SHARED_SECRET`
-     - `TURNSTILE_SECRET_KEY`
-     - `UNISWAP_API_KEY`
-     - `SWAP_FEE_BPS=1`
-     - `SWAP_FEE_RECIPIENT=<treasury>`
-     - `X402_MODE=enforced`
-     - `X402_PAY_TO=<treasury>`
-     - `PUBSUB_TOPIC=projects/<PROJECT_ID>/topics/stockchain-api-events`
-     - `GCP_SERVICE_ACCOUNT_JSON_B64=<single-line-base64>`
-     - Optional: `ALCHEMY_API_KEY`, `DRPC_API_KEY`, `SOLANA_RPC_URL`
+   - **Zero manual env var setup needed:** `.github/workflows/deploy-prod.yml` automatically syncs all runtime env vars, domain, port, and `health_check_enabled: false` via Coolify's `PATCH /api/v1/applications/{uuid}/envs/bulk` API on every deploy using GitHub Secrets as the single source of truth.
    - Note the application **UUID** → save as GitHub Secret `COOLIFY_API_UUID`.
 6. **Create Coolify Resource 4 — `stockchain-indexer` (Standalone Docker Image App):**
    - Image: `ghcr.io/<owner>/<repo>/indexer`, Tag: `prod` (overridden by CI to `:<sha>`).
    - No domain / no public port exposed (internal `supercronic` metrics on `:9746` are scraped automatically by Prometheus via Docker labels).
    - Memory limit: `512m`
-   - Env vars: `DATABASE_URL`, `SKIP_MIGRATIONS=true`, `DB_MAX_CONNECTIONS=2`, `ERPC_BASE_URL=http://stockchain-erpc:4000/main/evm`, `LOG_FORMAT=json`, `RUST_LOG=info`, optional `SOLANA_RPC_URL` / `*_FALLBACK_RPC_URL`.
+   - Env vars are synced automatically on every deploy by GitHub Actions (matching `stockchain-api`).
    - Note the application **UUID** → save as GitHub Secret `COOLIFY_INDEXER_UUID`.
 7. **Enable Coolify Self-Backup (Disaster Recovery):**
    - In **Keys & Tokens / S3 Storages**, add a free **Cloudflare R2** bucket (or GCS via S3 interoperability).
@@ -232,6 +210,12 @@ Add these **GitHub Repository Secrets** (for `.github/workflows/deploy-prod.yml`
 | `ORIGIN_SHARED_SECRET` | Shared secret header validated by WAF + Rust API |
 | `CLOUDFLARE_API_TOKEN` | Existing Cloudflare Worker deploy token |
 | `CLOUDFLARE_ACCOUNT_ID` | Existing Cloudflare account ID |
+| `TREASURY_ADDRESS` | *(Optional)* EVM address for `SWAP_FEE_RECIPIENT` and `X402_PAY_TO` |
+| `TURNSTILE_SECRET_KEY` | *(Optional)* Cloudflare Turnstile secret synced to `stockchain-api` |
+| `UNISWAP_API_KEY` | *(Optional)* Uniswap Trading API key synced to `stockchain-api` |
+| `GCP_PUBSUB_TOPIC` | *(Optional)* `projects/<PROJECT_ID>/topics/stockchain-api-events` |
+| `GCP_SERVICE_ACCOUNT_JSON_B64` | *(Optional)* Single-line base64 GCP SA key (`roles/pubsub.publisher`) |
+| `SOLANA_RPC_URL` | *(Optional)* Private Solana RPC synced to `stockchain-api` & `stockchain-indexer` |
 | `TELEGRAM_BOT_TOKEN` | *(Optional)* Telegram bot token for deploy notifications |
 | `TELEGRAM_CHAT_ID` | *(Optional)* Telegram chat ID for deploy notifications |
 

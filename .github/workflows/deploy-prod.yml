@@ -126,7 +126,7 @@ jobs:
     needs: migrate
     runs-on: ubuntu-latest
     steps:
-      - name: Rolling deploy API & Indexer via Coolify API
+      - name: Sync env vars and rolling deploy API & Indexer via Coolify API
         env:
           COOLIFY_DOMAIN: ${{ secrets.COOLIFY_DOMAIN }}
           COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
@@ -134,14 +134,26 @@ jobs:
           COOLIFY_INDEXER_UUID: ${{ secrets.COOLIFY_INDEXER_UUID }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          SUPABASE_DATABASE_URL_SESSION: ${{ secrets.SUPABASE_DATABASE_URL_SESSION }}
+          ORIGIN_API_HOSTNAME: ${{ secrets.ORIGIN_API_HOSTNAME }}
+          ORIGIN_SHARED_SECRET: ${{ secrets.ORIGIN_SHARED_SECRET }}
+          TREASURY_ADDRESS: ${{ secrets.TREASURY_ADDRESS }}
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+          UNISWAP_API_KEY: ${{ secrets.UNISWAP_API_KEY }}
+          GCP_PUBSUB_TOPIC: ${{ secrets.GCP_PUBSUB_TOPIC }}
+          GCP_SERVICE_ACCOUNT_JSON_B64: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON_B64 }}
+          SOLANA_RPC_URL: ${{ secrets.SOLANA_RPC_URL }}
+          LOG_LEVEL: ${{ vars.RUST_LOG_LEVEL || 'info' }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
           set -euo pipefail
 
-          for var_name in COOLIFY_DOMAIN COOLIFY_API_TOKEN COOLIFY_API_UUID COOLIFY_INDEXER_UUID; do
+          for var_name in COOLIFY_DOMAIN COOLIFY_API_TOKEN COOLIFY_API_UUID COOLIFY_INDEXER_UUID SUPABASE_DATABASE_URL_SESSION ORIGIN_API_HOSTNAME ORIGIN_SHARED_SECRET; do
             val="${!var_name:-}"
             [ -n "${val}" ] || { echo "Missing required secret: ${var_name}" >&2; exit 1; }
-            echo "::add-mask::${val}"
+          done
+          for mask_name in COOLIFY_DOMAIN COOLIFY_API_TOKEN COOLIFY_API_UUID COOLIFY_INDEXER_UUID ORIGIN_API_HOSTNAME; do
+            echo "::add-mask::${!mask_name}"
           done
 
           coolify_curl() {
@@ -161,19 +173,115 @@ jobs:
             fi
             if [ -n "${body}" ]; then
               curl --silent --show-error --fail-with-body -X "${method}" "${headers[@]}" \
-                --data "${body}" "https://${COOLIFY_DOMAIN}/api/v1${path}"
+                --data-binary @- "https://${COOLIFY_DOMAIN}/api/v1${path}" <<< "${body}"
             else
               curl --silent --show-error --fail-with-body -X "${method}" "${headers[@]}" \
                 "https://${COOLIFY_DOMAIN}/api/v1${path}"
             fi
           }
 
+          API_ENVS_JSON="$(python3 - <<'PY'
+          import json, os
+
+          def env_entry(k, v):
+              return {
+                  "key": k,
+                  "value": v,
+                  "is_literal": True,
+                  "is_multiline": False,
+                  "is_preview": False,
+              }
+
+          items = [
+              ("DATABASE_URL", os.environ["SUPABASE_DATABASE_URL_SESSION"]),
+              ("SERVICE_MODE", "all"),
+              ("SITE_URL", os.environ["SITE_URL"]),
+              ("TRUST_PROXY", "true"),
+              ("ENABLE_BACKGROUND_SYNC", "false"),
+              ("SKIP_MIGRATIONS", "true"),
+              ("DB_MAX_CONNECTIONS", "5"),
+              ("METRICS_PORT", "9091"),
+              ("ERPC_BASE_URL", "http://stockchain-erpc:4000/main/evm"),
+              ("LOG_FORMAT", "json"),
+              ("RUST_LOG", os.environ.get("LOG_LEVEL") or "info"),
+              ("ORIGIN_SHARED_SECRET", os.environ["ORIGIN_SHARED_SECRET"]),
+              ("SWAP_FEE_BPS", "1"),
+              ("X402_MODE", "enforced"),
+          ]
+          treasury = os.environ.get("TREASURY_ADDRESS", "").strip()
+          if treasury:
+              items.append(("SWAP_FEE_RECIPIENT", treasury))
+              items.append(("X402_PAY_TO", treasury))
+          for src, dst in [
+              ("TURNSTILE_SECRET_KEY", "TURNSTILE_SECRET_KEY"),
+              ("UNISWAP_API_KEY", "UNISWAP_API_KEY"),
+              ("GCP_PUBSUB_TOPIC", "PUBSUB_TOPIC"),
+              ("GCP_SERVICE_ACCOUNT_JSON_B64", "GCP_SERVICE_ACCOUNT_JSON_B64"),
+              ("SOLANA_RPC_URL", "SOLANA_RPC_URL"),
+          ]:
+              val = os.environ.get(src, "").strip()
+              if val:
+                  items.append((dst, val))
+
+          print(json.dumps({"data": [env_entry(k, v) for k, v in items]}))
+          PY
+          )"
+
+          INDEXER_ENVS_JSON="$(python3 - <<'PY'
+          import json, os
+
+          def env_entry(k, v):
+              return {
+                  "key": k,
+                  "value": v,
+                  "is_literal": True,
+                  "is_multiline": False,
+                  "is_preview": False,
+              }
+
+          items = [
+              ("DATABASE_URL", os.environ["SUPABASE_DATABASE_URL_SESSION"]),
+              ("SKIP_MIGRATIONS", "true"),
+              ("DB_MAX_CONNECTIONS", "2"),
+              ("ERPC_BASE_URL", "http://stockchain-erpc:4000/main/evm"),
+              ("LOG_FORMAT", "json"),
+              ("RUST_LOG", os.environ.get("LOG_LEVEL") or "info"),
+          ]
+          sol_rpc = os.environ.get("SOLANA_RPC_URL", "").strip()
+          if sol_rpc:
+              items.append(("SOLANA_RPC_URL", sol_rpc))
+
+          print(json.dumps({"data": [env_entry(k, v) for k, v in items]}))
+          PY
+          )"
+
+          ORIGIN_HOST="${ORIGIN_API_HOSTNAME#https://}"
+          ORIGIN_HOST="${ORIGIN_HOST#http://}"
+          ORIGIN_HOST="${ORIGIN_HOST%/}"
+
+          API_PATCH_JSON="$(ORIGIN_HOST="${ORIGIN_HOST}" python3 -c 'import json, os; print(json.dumps({
+            "docker_registry_image_tag": os.environ["IMAGE_TAG"],
+            "domains": "http://" + os.environ["ORIGIN_HOST"],
+            "ports_exposes": "8080",
+            "health_check_enabled": False,
+          }))')"
+
+          INDEXER_PATCH_JSON="$(python3 -c 'import json, os; print(json.dumps({
+            "docker_registry_image_tag": os.environ["IMAGE_TAG"],
+            "health_check_enabled": False,
+          }))')"
+
           deploy_and_wait() {
             local label="$1"
             local uuid="$2"
+            local envs_json="$3"
+            local patch_json="$4"
 
-            echo "==> Updating ${label} image tag to ${IMAGE_TAG}"
-            coolify_curl PATCH "/applications/${uuid}" "{\"docker_registry_image_tag\":\"${IMAGE_TAG}\"}" >/dev/null
+            echo "==> Syncing environment variables for ${label}"
+            coolify_curl PATCH "/applications/${uuid}/envs/bulk" "${envs_json}" >/dev/null
+
+            echo "==> Updating ${label} app settings & image tag (${IMAGE_TAG})"
+            coolify_curl PATCH "/applications/${uuid}" "${patch_json}" >/dev/null
 
             echo "==> Triggering Coolify rolling deployment for ${label}"
             local deploy_resp deploy_uuid
@@ -205,8 +313,8 @@ jobs:
             return 1
           }
 
-          deploy_and_wait "stockchain-api" "${COOLIFY_API_UUID}"
-          deploy_and_wait "stockchain-indexer" "${COOLIFY_INDEXER_UUID}"
+          deploy_and_wait "stockchain-api" "${COOLIFY_API_UUID}" "${API_ENVS_JSON}" "${API_PATCH_JSON}"
+          deploy_and_wait "stockchain-indexer" "${COOLIFY_INDEXER_UUID}" "${INDEXER_ENVS_JSON}" "${INDEXER_PATCH_JSON}"
 
   deploy-worker:
     needs: deploy-hetzner

@@ -198,7 +198,7 @@ groups:
       - uid: sc_blackbox_fail
         title: Public Synthetic Probe Failed
         condition: C
-        for: 2m
+        for: 5m
         noDataState: Alerting
         execErrState: Error
         labels:
@@ -208,7 +208,7 @@ groups:
           description: "Check Blackbox panel in API & Edge dashboard and Cloudflare status."
         data:
           - refId: A
-            relativeTimeRange: { from: 180, to: 0 }
+            relativeTimeRange: { from: 600, to: 0 }
             datasourceUid: prometheus
             model:
               expr: 'min(probe_success{job="blackbox-http"})'

@@ -528,6 +528,7 @@ HTML_TEMPLATE = r"""<!doctype html>
         <option value="direct_api">direct_api</option>
         <option value="mcp">mcp</option>
         <option value="x402_agent">x402_agent</option>
+        <option value="monitor">monitor</option>
       </select>
     </div>
   </header>
@@ -632,7 +633,7 @@ ORDER BY 1 DESC, 3 DESC;
 
 <script>
 const DATA = __PAYLOAD_JSON__;
-const KINDS = ['web_ssr', 'web_ssr_bot', 'web_browser', 'direct_api', 'mcp', 'x402_agent'];
+const KINDS = ['web_ssr', 'web_ssr_bot', 'web_browser', 'direct_api', 'mcp', 'x402_agent', 'monitor'];
 const KIND_COLOR = {
   web_ssr: '#38BDF8',
   web_ssr_bot: '#4B5563',
@@ -640,6 +641,7 @@ const KIND_COLOR = {
   direct_api: '#FBBF24',
   mcp: '#A78BFA',
   x402_agent: '#FB7185',
+  monitor: '#64748B',
 };
 
 const fmt = (n) => Number(n || 0).toLocaleString('en-US');
@@ -697,7 +699,7 @@ function render() {
   const p402 = dc.reduce((s, r) => s + r.probe_402, 0);
   const paid = dc.reduce((s, r) => s + r.paid_x402, 0);
   const err5 = dc.reduce((s, r) => s + r.err_5xx, 0);
-  const nonSsrUniq = dc.filter(r => r.caller_kind !== 'web_ssr' && r.caller_kind !== 'web_ssr_bot').reduce((s, r) => s + r.uniques, 0);
+  const nonSsrUniq = dc.filter(r => !['web_ssr', 'web_ssr_bot', 'monitor'].includes(r.caller_kind)).reduce((s, r) => s + r.uniques, 0);
   const weightedP50 = totalReq ? Math.round(dc.reduce((s, r) => s + r.p50_ms * r.requests, 0) / totalReq) : 0;
 
   document.getElementById('kpis').innerHTML = [
@@ -883,7 +885,7 @@ function renderDailyUniqChart(days, dc) {
     const sub = dc.filter(r => r.dt === d);
     ssr.push(sub.filter(r => r.caller_kind === 'web_ssr').reduce((s, r) => s + r.uniques, 0));
     bot.push(sub.filter(r => r.caller_kind === 'web_ssr_bot').reduce((s, r) => s + r.uniques, 0));
-    other.push(sub.filter(r => !['web_ssr', 'web_ssr_bot'].includes(r.caller_kind)).reduce((s, r) => s + r.uniques, 0));
+    other.push(sub.filter(r => !['web_ssr', 'web_ssr_bot', 'monitor'].includes(r.caller_kind)).reduce((s, r) => s + r.uniques, 0));
   }
   const maxY = Math.max(1, ...ssr, ...bot, ...other);
   const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;

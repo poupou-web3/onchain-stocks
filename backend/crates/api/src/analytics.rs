@@ -676,9 +676,16 @@ fn extract_referer_host(headers: &HeaderMap) -> Option<String> {
     }
 }
 
+fn is_synthetic_probe_ua(ua: &str) -> bool {
+    ua.to_ascii_lowercase().contains("stockchain-blackbox-probe")
+}
+
 fn classify_ua_family(ua: &str) -> &'static str {
     if ua.trim().is_empty() {
         return "empty";
+    }
+    if is_synthetic_probe_ua(ua) {
+        return "monitor";
     }
     if is_crawler_user_agent(ua) {
         return "bot";
@@ -732,6 +739,13 @@ fn is_crawler_user_agent(ua: &str) -> bool {
 }
 
 pub(crate) fn classify_caller(route: &str, headers: &HeaderMap) -> &'static str {
+    let ua = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if is_synthetic_probe_ua(ua) {
+        return "monitor";
+    }
     if route == "/mcp" || headers.contains_key("mcp-session-id") {
         return "mcp";
     }
@@ -741,10 +755,6 @@ pub(crate) fn classify_caller(route: &str, headers: &HeaderMap) -> &'static str 
     {
         return "x402_agent";
     }
-    let ua = headers
-        .get("user-agent")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
     if let Some(kind) = headers
         .get("x-stockchain-caller")
         .and_then(|v| v.to_str().ok())
@@ -892,6 +902,14 @@ mod tests {
         assert_eq!(classify_ua_family("Mozilla/5.0 Safari/605.1.15"), "safari");
         assert_eq!(classify_ua_family("Mozilla/5.0 Edg/131.0"), "edge");
         assert_eq!(classify_ua_family("Mozilla/5.0 Firefox/133.0"), "firefox");
+        assert_eq!(classify_ua_family("stockchain-blackbox-probe/1.0"), "monitor");
+
+        let mut mh = HeaderMap::new();
+        mh.insert("user-agent", HeaderValue::from_static("stockchain-blackbox-probe/1.0"));
+        assert_eq!(classify_caller("/mcp", &mh), "monitor");
+        assert_eq!(classify_caller("/api/v1/stocks", &mh), "monitor");
+        mh.insert("x-stockchain-caller", HeaderValue::from_static("web_ssr"));
+        assert_eq!(classify_caller("/api/v1/chains", &mh), "monitor");
     }
 
     #[test]

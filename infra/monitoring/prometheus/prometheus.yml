@@ -62,7 +62,7 @@ scrape_configs:
         replacement: "$1"
 
   - job_name: blackbox-http
-    scrape_interval: 30s
+    scrape_interval: 300s
     metrics_path: /probe
     params:
       module: [http_2xx]

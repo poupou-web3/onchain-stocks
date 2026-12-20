@@ -5,7 +5,7 @@
 #   - Docker Compose Location: /infra/coolify/platform.compose.yml
 #   - Preserve Repository During Deployment: ON
 #   - Required env vars in Coolify: TUNNEL_TOKEN
-#   - Optional env vars in Coolify: ALCHEMY_API_KEY, DRPC_API_KEY, *_CUSTOM_RPC_URL, ERPC_LOG_LEVEL
+#   - Optional env vars (auto-synced by infra-erpc CD): ERPC_BUNDLE_B64, ALCHEMY_API_KEY, DRPC_API_KEY, *_CUSTOM_RPC_URL, ERPC_LOG_LEVEL
 
 services:
   cloudflared:
@@ -37,13 +37,21 @@ services:
       - |
         set -euo pipefail
         mkdir -p /out
-        ERPC_CONFIG_OUT=/out/erpc.yaml bash /render-config.sh
-        chmod 755 /out
-        chmod 644 /out/erpc.yaml
+        rm -rf /out/* /out/.[!.]* /out/..?* 2>/dev/null || true
+        if [ -n "${ERPC_BUNDLE_B64:-}" ]; then
+          printf '%s' "${ERPC_BUNDLE_B64}" | base64 -d | tar -xz -C /out
+          chmod -R a+rX /out
+          echo "Unpacked private ERPC_BUNDLE_B64 into /out"
+        else
+          ERPC_CONFIG_OUT=/out/erpc.yaml bash /render-config.sh
+          chmod 755 /out
+          chmod 644 /out/erpc.yaml
+        fi
     volumes:
       - ./infra/erpc/render-config.sh:/render-config.sh:ro
       - erpc_config:/out
     environment:
+      ERPC_BUNDLE_B64: ${ERPC_BUNDLE_B64:-}
       ERPC_LOG_LEVEL: ${ERPC_LOG_LEVEL:-info}
       ERPC_CACHE_MAX_ITEMS: ${ERPC_CACHE_MAX_ITEMS:-25000}
       ERPC_CACHE_MAX_TOTAL_SIZE: ${ERPC_CACHE_MAX_TOTAL_SIZE:-64MB}
@@ -61,19 +69,32 @@ services:
     mem_limit: 32m
 
   erpc:
-    image: ghcr.io/erpc/erpc:latest
+    image: ghcr.io/erpc/erpc:0.5.0
     restart: unless-stopped
+    working_dir: /etc/erpc
     depends_on:
       erpc-config:
         condition: service_completed_successfully
     command:
       - /erpc-server
-      - /etc/erpc/erpc.yaml
+      - --require-config
     volumes:
       - erpc_config:/etc/erpc:ro
     environment:
+      ERPC_LOG_LEVEL: ${ERPC_LOG_LEVEL:-info}
+      ERPC_CACHE_MAX_ITEMS: ${ERPC_CACHE_MAX_ITEMS:-25000}
+      ERPC_CACHE_MAX_TOTAL_SIZE: ${ERPC_CACHE_MAX_TOTAL_SIZE:-64MB}
       ALCHEMY_API_KEY: ${ALCHEMY_API_KEY:-}
       DRPC_API_KEY: ${DRPC_API_KEY:-}
+      BASE_CUSTOM_RPC_URL: ${BASE_CUSTOM_RPC_URL:-}
+      ROBINHOOD_CUSTOM_RPC_URL: ${ROBINHOOD_CUSTOM_RPC_URL:-}
+      ETH_CUSTOM_RPC_URL: ${ETH_CUSTOM_RPC_URL:-}
+      BSC_CUSTOM_RPC_URL: ${BSC_CUSTOM_RPC_URL:-}
+      XLAYER_CUSTOM_RPC_URL: ${XLAYER_CUSTOM_RPC_URL:-}
+      INK_CUSTOM_RPC_URL: ${INK_CUSTOM_RPC_URL:-}
+      HYPEREVM_CUSTOM_RPC_URL: ${HYPEREVM_CUSTOM_RPC_URL:-}
+      HEDERA_CUSTOM_RPC_URL: ${HEDERA_CUSTOM_RPC_URL:-}
+      ARBITRUM_CUSTOM_RPC_URL: ${ARBITRUM_CUSTOM_RPC_URL:-}
     labels:
       prometheus.scrape: "true"
       prometheus.port: "4001"

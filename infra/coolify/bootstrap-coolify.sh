@@ -277,7 +277,7 @@ indexer_uuid = ensure_image_app(
 tunnel_token = os.environ.get("TUNNEL_TOKEN", "").strip()
 if tunnel_token:
     pairs = [("TUNNEL_TOKEN", tunnel_token)]
-    for k in ("ALCHEMY_API_KEY", "DRPC_API_KEY"):
+    for k in ("ERPC_BUNDLE_B64", "ALCHEMY_API_KEY", "DRPC_API_KEY"):
         val = os.environ.get(k, "").strip()
         if val:
             pairs.append((k, val))

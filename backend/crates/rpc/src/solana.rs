@@ -19,6 +19,7 @@ const EWMA_ALPHA: f64 = 0.25;
 const FAILURE_THRESHOLD: u32 = 3;
 const CIRCUIT_BASE_SECS: u64 = 30;
 const CIRCUIT_MAX_SECS: u64 = 300;
+const UNAUTHORIZED_COOLDOWN: Duration = Duration::from_secs(300);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SolanaTier {
@@ -81,9 +82,13 @@ impl SolanaEndpoint {
         g.ewma_latency_ms = g.ewma_latency_ms * (1.0 - EWMA_ALPHA) + latency_ms * EWMA_ALPHA;
     }
 
-    fn record_failure(&self, now: Instant, rate_limited: bool) {
+    fn record_failure(&self, now: Instant, rate_limited: bool, immediate_cooldown: Option<Duration>) {
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         g.consecutive_failures = g.consecutive_failures.saturating_add(1);
+        if let Some(cooldown) = immediate_cooldown {
+            g.circuit_open_until = Some(now + cooldown);
+            return;
+        }
         if rate_limited || g.consecutive_failures >= FAILURE_THRESHOLD {
             let over = g.consecutive_failures.saturating_sub(FAILURE_THRESHOLD).min(4);
             let cooldown_secs = (CIRCUIT_BASE_SECS.saturating_mul(1_u64 << over)).min(CIRCUIT_MAX_SECS);
@@ -95,6 +100,7 @@ impl SolanaEndpoint {
 #[derive(Debug)]
 enum RpcCallError {
     RateLimited,
+    Unauthorized(u16),
     Other(anyhow::Error),
 }
 
@@ -102,6 +108,7 @@ impl RpcCallError {
     fn into_anyhow(self) -> anyhow::Error {
         match self {
             Self::RateLimited => anyhow!("Solana RPC rate limited (HTTP 429)"),
+            Self::Unauthorized(code) => anyhow!("Solana RPC unauthorized (HTTP {code})"),
             Self::Other(err) => err,
         }
     }
@@ -109,7 +116,15 @@ impl RpcCallError {
     fn result_label(&self) -> &'static str {
         match self {
             Self::RateLimited => "rate_limited",
+            Self::Unauthorized(_) => "unauthorized",
             Self::Other(_) => "error",
+        }
+    }
+
+    fn immediate_cooldown(&self) -> Option<Duration> {
+        match self {
+            Self::Unauthorized(_) => Some(UNAUTHORIZED_COOLDOWN),
+            _ => None,
         }
     }
 }
@@ -319,6 +334,9 @@ impl SolanaRpcClient {
         if status.as_u16() == 429 {
             return Err(RpcCallError::RateLimited);
         }
+        if matches!(status.as_u16(), 401 | 403) {
+            return Err(RpcCallError::Unauthorized(status.as_u16()));
+        }
         if !status.is_success() {
             return Err(RpcCallError::Other(anyhow!("Solana RPC returned HTTP {status}")));
         }
@@ -372,8 +390,9 @@ impl SolanaRpcClient {
                 Err(call_err) => {
                     let elapsed = started.elapsed();
                     let rate_limited = matches!(call_err, RpcCallError::RateLimited);
+                    let immediate_cooldown = call_err.immediate_cooldown();
                     let result_label = call_err.result_label();
-                    ep.record_failure(Instant::now(), rate_limited);
+                    ep.record_failure(Instant::now(), rate_limited, immediate_cooldown);
                     metrics::counter!(
                         "stockchain_solana_rpc_requests_total",
                         "tier" => ep.tier.as_str(),
@@ -659,5 +678,26 @@ mod tests {
         for h in [h1, h2, h3, h4, h5, h6, h7] {
             h.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn opens_circuit_immediately_on_unauthorized_endpoint() {
+        let (unauth, unauth_hits, h1) =
+            spawn_mock_rpc("403 Forbidden", r#"{"error":"forbidden"}"#).await;
+        let (ok, ok_hits, h2) =
+            spawn_mock_rpc("200 OK", r#"{"jsonrpc":"2.0","id":1,"result":"ok"}"#).await;
+
+        let client = SolanaRpcClient::from_tiers(vec![unauth], vec![ok]).expect("client");
+        assert!(client.check_health().await.healthy);
+        assert_eq!(unauth_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(ok_hits.load(Ordering::SeqCst), 1);
+
+        // Next call skips the 403 circuit-open endpoint completely.
+        assert!(client.check_health().await.healthy);
+        assert_eq!(unauth_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(ok_hits.load(Ordering::SeqCst), 2);
+
+        h1.abort();
+        h2.abort();
     }
 }

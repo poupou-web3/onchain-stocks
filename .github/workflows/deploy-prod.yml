@@ -149,6 +149,8 @@ jobs:
           GCP_PUBSUB_TOPIC: ${{ secrets.GCP_PUBSUB_TOPIC }}
           GCP_SERVICE_ACCOUNT_JSON_B64: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON_B64 }}
           SOLANA_RPC_URL: ${{ secrets.SOLANA_RPC_URL }}
+          SOLANA_FREE_RPC_URLS: ${{ secrets.SOLANA_FREE_RPC_URLS }}
+          SOLANA_PAID_RPC_URL: ${{ secrets.SOLANA_PAID_RPC_URL }}
           SYNC_INFRA: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_infra }}
           COOLIFY_PLATFORM_UUID: ${{ secrets.COOLIFY_PLATFORM_UUID }}
           COOLIFY_MONITORING_UUID: ${{ secrets.COOLIFY_MONITORING_UUID }}
@@ -235,10 +237,18 @@ jobs:
               ("GCP_PUBSUB_TOPIC", "PUBSUB_TOPIC"),
               ("GCP_SERVICE_ACCOUNT_JSON_B64", "GCP_SERVICE_ACCOUNT_JSON_B64"),
               ("SOLANA_RPC_URL", "SOLANA_RPC_URL"),
+              ("SOLANA_FREE_RPC_URLS", "SOLANA_FREE_RPC_URLS"),
           ]:
               val = os.environ.get(src, "").strip()
               if val:
                   items.append((dst, val))
+          solana_paid = os.environ.get("SOLANA_PAID_RPC_URL", "").strip()
+          if not solana_paid:
+              alchemy_key = os.environ.get("ALCHEMY_API_KEY", "").strip()
+              if alchemy_key:
+                  solana_paid = f"https://solana-mainnet.g.alchemy.com/v2/{alchemy_key}"
+          if solana_paid:
+              items.append(("SOLANA_PAID_RPC_URL", solana_paid))
 
           print(json.dumps({"data": [env_entry(k, v) for k, v in items]}))
           PY
@@ -264,9 +274,20 @@ jobs:
               ("LOG_FORMAT", "json"),
               ("RUST_LOG", os.environ.get("LOG_LEVEL") or "info"),
           ]
-          sol_rpc = os.environ.get("SOLANA_RPC_URL", "").strip()
-          if sol_rpc:
-              items.append(("SOLANA_RPC_URL", sol_rpc))
+          for src, dst in [
+              ("SOLANA_RPC_URL", "SOLANA_RPC_URL"),
+              ("SOLANA_FREE_RPC_URLS", "SOLANA_FREE_RPC_URLS"),
+          ]:
+              val = os.environ.get(src, "").strip()
+              if val:
+                  items.append((dst, val))
+          solana_paid = os.environ.get("SOLANA_PAID_RPC_URL", "").strip()
+          if not solana_paid:
+              alchemy_key = os.environ.get("ALCHEMY_API_KEY", "").strip()
+              if alchemy_key:
+                  solana_paid = f"https://solana-mainnet.g.alchemy.com/v2/{alchemy_key}"
+          if solana_paid:
+              items.append(("SOLANA_PAID_RPC_URL", solana_paid))
 
           print(json.dumps({"data": [env_entry(k, v) for k, v in items]}))
           PY

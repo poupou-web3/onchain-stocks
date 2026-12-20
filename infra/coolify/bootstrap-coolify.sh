@@ -327,10 +327,18 @@ if DATABASE_URL:
         ("UNISWAP_API_KEY", "UNISWAP_API_KEY"),
         ("GCP_SERVICE_ACCOUNT_JSON_B64", "GCP_SERVICE_ACCOUNT_JSON_B64"),
         ("SOLANA_RPC_URL", "SOLANA_RPC_URL"),
+        ("SOLANA_FREE_RPC_URLS", "SOLANA_FREE_RPC_URLS"),
     ]:
         val = os.environ.get(k, "").strip()
         if val:
             api_pairs.append((target, val))
+    solana_paid = os.environ.get("SOLANA_PAID_RPC_URL", "").strip()
+    if not solana_paid:
+        alchemy_key = os.environ.get("ALCHEMY_API_KEY", "").strip()
+        if alchemy_key:
+            solana_paid = f"https://solana-mainnet.g.alchemy.com/v2/{alchemy_key}"
+    if solana_paid:
+        api_pairs.append(("SOLANA_PAID_RPC_URL", solana_paid))
     if PUBSUB_TOPIC:
         api_pairs.append(("PUBSUB_TOPIC", PUBSUB_TOPIC))
     curl_api("PATCH", f"/applications/{api_uuid}/envs/bulk", env_payload(api_pairs))
@@ -344,9 +352,15 @@ if DATABASE_URL:
         ("LOG_FORMAT", "json"),
         ("RUST_LOG", RUST_LOG),
     ]
-    sol_rpc = os.environ.get("SOLANA_RPC_URL", "").strip()
-    if sol_rpc:
-        idx_pairs.append(("SOLANA_RPC_URL", sol_rpc))
+    for k, target in [
+        ("SOLANA_RPC_URL", "SOLANA_RPC_URL"),
+        ("SOLANA_FREE_RPC_URLS", "SOLANA_FREE_RPC_URLS"),
+    ]:
+        val = os.environ.get(k, "").strip()
+        if val:
+            idx_pairs.append((target, val))
+    if solana_paid:
+        idx_pairs.append(("SOLANA_PAID_RPC_URL", solana_paid))
     curl_api("PATCH", f"/applications/{indexer_uuid}/envs/bulk", env_payload(idx_pairs))
     print(f"==> Synced {len(idx_pairs)} env var(s) to stockchain-indexer")
 

@@ -3064,6 +3064,7 @@ dependencies = [
  "alloy-sol-types",
  "anyhow",
  "hex",
+ "metrics",
  "reqwest",
  "serde",
  "serde_json",

@@ -83,6 +83,17 @@
         { "expr": "histogram_quantile(0.95, sum by (le, network) (rate(erpc_upstream_request_duration_seconds_bucket[5m])))", "legendFormat": "{{network}}", "refId": "A" }
       ],
       "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Solana RPC Requests (Free vs Paid Tier)",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 32 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "sum by (tier, result) (rate(stockchain_solana_rpc_requests_total[5m]))", "legendFormat": "{{tier}} · {{result}}", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps" } }
     }
   ]
 }

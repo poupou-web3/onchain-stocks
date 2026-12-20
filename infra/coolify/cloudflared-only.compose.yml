@@ -1,0 +1,35 @@
+# Coolify Docker Compose Stack: Cloudflare Tunnel Ingress Only (for use with a private eRPC repo)
+#
+# Use this Compose file for the `platform` Coolify resource once your private eRPC repo
+# runs its own container attached to the external `coolify` network with alias `stockchain-erpc`.
+#
+# Coolify configuration:
+#   - Base Directory: /
+#   - Docker Compose Location: /infra/coolify/cloudflared-only.compose.yml
+#   - Required env vars in Coolify: TUNNEL_TOKEN
+
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:2025.2.1
+    restart: unless-stopped
+    command:
+      - tunnel
+      - --no-autoupdate
+      - --metrics
+      - 0.0.0.0:20241
+      - run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?Set TUNNEL_TOKEN in Coolify environment variables}
+    labels:
+      prometheus.scrape: "true"
+      prometheus.port: "20241"
+      prometheus.path: "/metrics"
+      prometheus.job: "cloudflared"
+    mem_limit: 128m
+    cpus: 0.5
+    networks:
+      - coolify
+
+networks:
+  coolify:
+    external: true

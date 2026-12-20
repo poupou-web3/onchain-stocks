@@ -231,7 +231,10 @@ Add these **GitHub Repository Secrets** (for `.github/workflows/deploy-prod.yml`
 | `UNISWAP_API_KEY` | *(Optional)* Uniswap Trading API key synced to `stockchain-api` |
 | `GCP_PUBSUB_TOPIC` | *(Optional)* `projects/<PROJECT_ID>/topics/stockchain-api-events` |
 | `GCP_SERVICE_ACCOUNT_JSON_B64` | *(Optional)* Single-line base64 GCP SA key (`roles/pubsub.publisher`) |
-| `SOLANA_RPC_URL` | *(Optional)* Private Solana RPC synced to `stockchain-api` & `stockchain-indexer` |
+| `SOLANA_RPC_URL` | *(Optional)* Legacy single Solana RPC override (used when `SOLANA_FREE_RPC_URLS` is unset) |
+| `SOLANA_FREE_RPC_URLS` | *(Optional)* Comma-separated vetted free Solana RPCs (authoritative free tier; see `scripts/vet-solana-rpc.mjs`) |
+| `SOLANA_PAID_RPC_URL` | *(Optional)* Paid backup Solana RPC (auto-derived from `ALCHEMY_API_KEY` if unset) |
+| `ALCHEMY_API_KEY` | *(Optional)* Paid failover key for eRPC (`platform`) and derived Solana paid backup |
 | `TELEGRAM_BOT_TOKEN` | *(Optional)* Telegram bot token for deploy notifications |
 | `TELEGRAM_CHAT_ID` | *(Optional)* Telegram chat ID for deploy notifications |
 
@@ -252,3 +255,39 @@ Add these **GitHub Repository Secrets** (for `.github/workflows/deploy-prod.yml`
    # repeat for TRADE_API_URL and AGENT_API_URL
    ```
    After 72h clean operation, scale down or delete Cloud Run services & Cloud Schedulers (`infra/gcp/` can remain in Git for Pub/Sub reference).
+
+---
+
+## Private eRPC Repo (Recommended Option A)
+
+To keep your vetted EVM RPC lists private while `onchain-stocks` stays public, deploy a small **private GitHub repo** (e.g., `poupou-web3/stocks-erpc`) as its own Coolify Docker Compose app attached to the shared `coolify` network with alias **`stockchain-erpc`**:
+
+```yaml
+services:
+  erpc:
+    image: ghcr.io/erpc/erpc:0.5.0
+    restart: unless-stopped
+    volumes:
+      - ./erpc.ts:/erpc.ts:ro
+      - ./lib:/lib:ro
+    environment:
+      ALCHEMY_API_KEY: ${ALCHEMY_API_KEY:-}
+    labels:
+      prometheus.scrape: "true"
+      prometheus.port: "4001"
+      prometheus.path: "/metrics"
+      prometheus.job: "erpc"
+    mem_limit: 192m
+    networks:
+      coolify:
+        aliases:
+          - stockchain-erpc
+
+networks:
+  coolify:
+    external: true
+```
+
+1. Deploy your private `stocks-erpc` app in Coolify (without Goldsky Boost; `ALCHEMY_API_KEY` as paid-only failover).
+2. Switch the existing `platform` resource in Coolify from `/infra/coolify/platform.compose.yml` to **`/infra/coolify/cloudflared-only.compose.yml`** and redeploy — `stockchain-api` and `stockchain-indexer` keep hitting `http://stockchain-erpc:4000/main/evm` with zero code changes, and Prometheus scrapes the private container via its Docker labels.
+3. For Solana, vet free candidates privately with `node scripts/vet-solana-rpc.mjs candidates.txt` and store passing endpoints in GitHub Secret **`SOLANA_FREE_RPC_URLS`** (paid failover automatically uses **`SOLANA_PAID_RPC_URL`** or derives Alchemy Solana from **`ALCHEMY_API_KEY`**).

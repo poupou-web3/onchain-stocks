@@ -4,6 +4,11 @@ on:
   push:
     branches: [prod]
   workflow_dispatch:
+    inputs:
+      skip_worker:
+        description: 'Deploy Hetzner only (skip Cloudflare Worker cutover)'
+        type: boolean
+        default: false
 
 concurrency:
   group: deploy-prod
@@ -205,6 +210,7 @@ jobs:
 
   deploy-worker:
     needs: deploy-hetzner
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_worker) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -249,20 +255,42 @@ jobs:
           }))' | pnpm exec wrangler secret bulk
 
   smoke-test:
-    needs: deploy-worker
+    needs: [deploy-hetzner, deploy-worker]
+    if: ${{ always() && needs.deploy-hetzner.result == 'success' && (needs.deploy-worker.result == 'success' || needs.deploy-worker.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
-      - name: Smoke test production origin
+      - name: Smoke test target origin
+        env:
+          SKIP_WORKER: ${{ needs.deploy-worker.result == 'skipped' }}
+          ORIGIN_API_HOSTNAME: ${{ secrets.ORIGIN_API_HOSTNAME }}
+          ORIGIN_SHARED_SECRET: ${{ secrets.ORIGIN_SHARED_SECRET }}
         run: |
-          curl --silent --show-error --fail --retry 5 --retry-delay 5 "${SITE_URL}/readyz"
-          curl --silent --show-error --fail "${SITE_URL}/api/v1/stocks?limit=1" >/dev/null
-          curl --silent --show-error --fail "${SITE_URL}/api/v1/uniswap/config" >/dev/null
-          curl --silent --show-error --fail "${SITE_URL}/.well-known/x402.json" >/dev/null
-          curl --silent --show-error --fail "${SITE_URL}/mcp" >/dev/null
-          curl --silent --show-error --fail "${SITE_URL}/" >/dev/null
-          curl --silent --show-error --fail "${SITE_URL}/trade" >/dev/null
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST "${SITE_URL}/api/v1/admin/sync")" = "404"
-          echo "All production smoke checks passed!"
+          set -euo pipefail
+          if [ "${SKIP_WORKER}" = "true" ]; then
+            [ -n "${ORIGIN_API_HOSTNAME}" ] || { echo "Missing ORIGIN_API_HOSTNAME secret" >&2; exit 1; }
+            echo "::add-mask::${ORIGIN_API_HOSTNAME}"
+            ORIGIN_URL="https://${ORIGIN_API_HOSTNAME#https://}"
+            ORIGIN_URL="${ORIGIN_URL%/}"
+            echo "Testing Hetzner origin directly (Cloudflare Worker untouched)"
+            test "$(curl --silent --output /dev/null --write-out '%{http_code}' "${ORIGIN_URL}/api/v1/stocks?limit=1")" = "403"
+            curl --silent --show-error --fail --retry 5 --retry-delay 5 -H "x-origin-secret: ${ORIGIN_SHARED_SECRET}" "${ORIGIN_URL}/readyz"
+            curl --silent --show-error --fail -H "x-origin-secret: ${ORIGIN_SHARED_SECRET}" "${ORIGIN_URL}/api/v1/stocks?limit=1" >/dev/null
+            curl --silent --show-error --fail -H "x-origin-secret: ${ORIGIN_SHARED_SECRET}" "${ORIGIN_URL}/api/v1/uniswap/config" >/dev/null
+            curl --silent --show-error --fail -H "x-origin-secret: ${ORIGIN_SHARED_SECRET}" "${ORIGIN_URL}/.well-known/x402.json" >/dev/null
+            curl --silent --show-error --fail -H "x-origin-secret: ${ORIGIN_SHARED_SECRET}" "${ORIGIN_URL}/mcp" >/dev/null
+            test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H "x-origin-secret: ${ORIGIN_SHARED_SECRET}" "${ORIGIN_URL}/api/v1/admin/sync")" = "404"
+            echo "All Hetzner pre-cutover origin smoke checks passed!"
+          else
+            curl --silent --show-error --fail --retry 5 --retry-delay 5 "${SITE_URL}/readyz"
+            curl --silent --show-error --fail "${SITE_URL}/api/v1/stocks?limit=1" >/dev/null
+            curl --silent --show-error --fail "${SITE_URL}/api/v1/uniswap/config" >/dev/null
+            curl --silent --show-error --fail "${SITE_URL}/.well-known/x402.json" >/dev/null
+            curl --silent --show-error --fail "${SITE_URL}/mcp" >/dev/null
+            curl --silent --show-error --fail "${SITE_URL}/" >/dev/null
+            curl --silent --show-error --fail "${SITE_URL}/trade" >/dev/null
+            test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST "${SITE_URL}/api/v1/admin/sync")" = "404"
+            echo "All production smoke checks passed!"
+          fi
 
   notify:
     needs: [verify, build, migrate, deploy-hetzner, deploy-worker, smoke-test]

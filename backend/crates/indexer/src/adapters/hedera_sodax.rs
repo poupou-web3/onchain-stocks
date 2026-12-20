@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use domain::{CatalogAdapter, RawCatalogToken};
 use reqwest::Client;
 use serde::Deserialize;
+use std::collections::HashSet;
 use std::time::Duration;
 use tracing::{info, warn};
 
@@ -122,6 +123,7 @@ impl CatalogAdapter for HederaSodaxAdapter {
 
     async fn fetch_catalog(&self) -> Result<Vec<RawCatalogToken>> {
         let mut summaries = Vec::new();
+        let mut seen_urls = HashSet::new();
         let mut next_url = Some(format!(
             "{HEDERA_MIRROR_BASE}/api/v1/tokens?account.id={SODAX_HEDERA_TREASURY}&limit=100"
         ));
@@ -130,6 +132,10 @@ impl CatalogAdapter for HederaSodaxAdapter {
             let Some(url) = next_url.take() else {
                 break;
             };
+            anyhow::ensure!(
+                seen_urls.insert(url.clone()),
+                "Hedera Mirror Node pagination returned a repeated next link: {url}"
+            );
             let page: MirrorTokensPage = self
                 .http
                 .get(&url)
@@ -154,6 +160,10 @@ impl CatalogAdapter for HederaSodaxAdapter {
                     }
                 });
         }
+        anyhow::ensure!(
+            next_url.is_none(),
+            "Hedera Mirror Node pagination exceeded the supported page limit"
+        );
 
         // Fetch detail for all treasury tokens in bounded concurrent chunks (~63 tokens total).
         let mut out = Vec::new();

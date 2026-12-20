@@ -312,8 +312,6 @@ if DATABASE_URL:
         ("ERPC_BASE_URL", "http://stockchain-erpc:4000/main/evm"),
         ("LOG_FORMAT", "json"),
         ("RUST_LOG", RUST_LOG),
-        ("SWAP_FEE_BPS", "1"),
-        ("X402_MODE", "enforced"),
     ]
     origin_secret = os.environ.get("ORIGIN_SHARED_SECRET", "").strip()
     if origin_secret:
@@ -323,6 +321,8 @@ if DATABASE_URL:
         api_pairs.append(("SWAP_FEE_RECIPIENT", treasury))
         api_pairs.append(("X402_PAY_TO", treasury))
     for k, target in [
+        ("SWAP_FEE_BPS", "SWAP_FEE_BPS"),
+        ("X402_MODE", "X402_MODE"),
         ("TURNSTILE_SECRET_KEY", "TURNSTILE_SECRET_KEY"),
         ("UNISWAP_API_KEY", "UNISWAP_API_KEY"),
         ("GCP_SERVICE_ACCOUNT_JSON_B64", "GCP_SERVICE_ACCOUNT_JSON_B64"),

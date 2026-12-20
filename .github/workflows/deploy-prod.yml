@@ -142,6 +142,8 @@ jobs:
           ORIGIN_API_HOSTNAME: ${{ secrets.ORIGIN_API_HOSTNAME }}
           ORIGIN_SHARED_SECRET: ${{ secrets.ORIGIN_SHARED_SECRET }}
           TREASURY_ADDRESS: ${{ secrets.TREASURY_ADDRESS }}
+          SWAP_FEE_BPS: ${{ vars.SWAP_FEE_BPS || secrets.SWAP_FEE_BPS }}
+          X402_MODE: ${{ vars.X402_MODE || secrets.X402_MODE }}
           TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
           UNISWAP_API_KEY: ${{ secrets.UNISWAP_API_KEY }}
           GCP_PUBSUB_TOPIC: ${{ secrets.GCP_PUBSUB_TOPIC }}
@@ -220,14 +222,14 @@ jobs:
               ("LOG_FORMAT", "json"),
               ("RUST_LOG", os.environ.get("LOG_LEVEL") or "info"),
               ("ORIGIN_SHARED_SECRET", os.environ["ORIGIN_SHARED_SECRET"]),
-              ("SWAP_FEE_BPS", "1"),
-              ("X402_MODE", "enforced"),
           ]
           treasury = os.environ.get("TREASURY_ADDRESS", "").strip()
           if treasury:
               items.append(("SWAP_FEE_RECIPIENT", treasury))
               items.append(("X402_PAY_TO", treasury))
           for src, dst in [
+              ("SWAP_FEE_BPS", "SWAP_FEE_BPS"),
+              ("X402_MODE", "X402_MODE"),
               ("TURNSTILE_SECRET_KEY", "TURNSTILE_SECRET_KEY"),
               ("UNISWAP_API_KEY", "UNISWAP_API_KEY"),
               ("GCP_PUBSUB_TOPIC", "PUBSUB_TOPIC"),

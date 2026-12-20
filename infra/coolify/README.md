@@ -258,16 +258,15 @@ Add these **GitHub Repository Secrets** (for `.github/workflows/deploy-prod.yml`
 
 ---
 
-## Private eRPC Repo (Automated CD — Zero Coolify UI)
+## Private eRPC Repo (Automated CD — Dedicated Coolify Resource)
+
+`cloudflared` (`platform`, [`platform.compose.yml`](./platform.compose.yml)) and **`erpc`** ([`erpc.compose.yml`](./erpc.compose.yml)) run as **separate top-level Coolify resources** so eRPC updates never restart the Cloudflare tunnel.
 
 Your private eRPC configuration and RPC vetting scripts live in **`poupou-web3/infra-erpc`** (`erpc.ts`, `lib/`, `scripts/vet-evm-rpc.mjs`, `scripts/vet-solana-rpc.mjs`, `.github/workflows/deploy.yml`).
 
 On every push to `infra-erpc` `main`:
 1. CI validates `erpc.ts` inside `ghcr.io/erpc/erpc:0.5.0` (both free-only and with `ALCHEMY_API_KEY`) and checks the vetting scripts.
-2. CI packs `erpc.ts` + `lib/` into a compact `ERPC_BUNDLE_B64` secret payload (~14 KB).
-3. CI auto-discovers Coolify's `platform` application UUID via the Coolify API (or uses optional `COOLIFY_PLATFORM_UUID`), syncs `ERPC_BUNDLE_B64`, `ALCHEMY_API_KEY`, and any `*_CUSTOM_RPC_URL` via `envs/bulk` (leaving `TUNNEL_TOKEN` untouched), and triggers a Coolify deploy.
-4. `erpc-config` in [`platform.compose.yml`](./platform.compose.yml) unpacks `ERPC_BUNDLE_B64` into `/etc/erpc` and `erpc` auto-discovers `/etc/erpc/erpc.ts` (if `ERPC_BUNDLE_B64` is empty, open-source/local users automatically fall back to `render-config.sh` → `erpc.yaml`).
-
-No new Coolify app, no SSH keys, and no manual Coolify UI edits required.
-
-For Solana, vet free candidates privately in `infra-erpc` with `node scripts/vet-solana-rpc.mjs candidates.txt` and store passing endpoints in GitHub Secret **`SOLANA_FREE_RPC_URLS`** (paid failover automatically uses **`SOLANA_PAID_RPC_URL`** or derives Alchemy Solana from **`ALCHEMY_API_KEY`**).
+2. CI packs `erpc.ts` + `lib/` into a compact `ERPC_BUNDLE_B64` secret payload (~5 KB).
+3. CI auto-discovers (or auto-creates on first run) the standalone Coolify **`erpc`** app pointing at `/infra/coolify/erpc.compose.yml`, syncs `ERPC_BUNDLE_B64`, `ALCHEMY_API_KEY`, and any `*_CUSTOM_RPC_URL` via `envs/bulk`, and deploys **`erpc`** with zero `cloudflared` restarts.
+4. `erpc-config` in [`erpc.compose.yml`](./erpc.compose.yml) unpacks `ERPC_BUNDLE_B64` into `/etc/erpc` and `erpc` auto-discovers `/etc/erpc/erpc.ts` (falling back to `render-config.sh` → `erpc.yaml` if empty).
+5. CI also syncs `SOLANA_PAID_RPC_URL` (derived from `ALCHEMY_API_KEY` if unset) to `stockchain-api` and `stockchain-indexer`, leaving the 3 default free Solana endpoints in code as primary.

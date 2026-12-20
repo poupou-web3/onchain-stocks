@@ -1,11 +1,12 @@
-# Coolify Docker Compose Stack: Platform Ingress (cloudflared) + Local RPC Failover (eRPC)
+# Coolify Docker Compose Stack: Platform Ingress (cloudflared only)
 #
 # Coolify configuration:
 #   - Base Directory: /
 #   - Docker Compose Location: /infra/coolify/platform.compose.yml
-#   - Preserve Repository During Deployment: ON
 #   - Required env vars in Coolify: TUNNEL_TOKEN
-#   - Optional env vars (auto-synced by infra-erpc CD): ERPC_BUNDLE_B64, ALCHEMY_API_KEY, DRPC_API_KEY, *_CUSTOM_RPC_URL, ERPC_LOG_LEVEL
+#
+# Note: eRPC runs in its own dedicated Coolify stack (/infra/coolify/erpc.compose.yml)
+# so eRPC config deploys from poupou-web3/infra-erpc never restart cloudflared.
 
 services:
   cloudflared:
@@ -28,87 +29,6 @@ services:
     cpus: 0.5
     networks:
       - coolify
-
-  erpc-config:
-    image: bash:5.2-alpine3.21
-    restart: "no"
-    command:
-      - -c
-      - |
-        set -euo pipefail
-        mkdir -p /out
-        rm -rf /out/* /out/.[!.]* /out/..?* 2>/dev/null || true
-        if [ -n "${ERPC_BUNDLE_B64:-}" ]; then
-          printf '%s' "${ERPC_BUNDLE_B64}" | base64 -d | tar -xz -C /out
-          chmod -R a+rX /out
-          echo "Unpacked private ERPC_BUNDLE_B64 into /out"
-        else
-          ERPC_CONFIG_OUT=/out/erpc.yaml bash /render-config.sh
-          chmod 755 /out
-          chmod 644 /out/erpc.yaml
-        fi
-    volumes:
-      - ./infra/erpc/render-config.sh:/render-config.sh:ro
-      - erpc_config:/out
-    environment:
-      ERPC_BUNDLE_B64: ${ERPC_BUNDLE_B64:-}
-      ERPC_LOG_LEVEL: ${ERPC_LOG_LEVEL:-info}
-      ERPC_CACHE_MAX_ITEMS: ${ERPC_CACHE_MAX_ITEMS:-25000}
-      ERPC_CACHE_MAX_TOTAL_SIZE: ${ERPC_CACHE_MAX_TOTAL_SIZE:-64MB}
-      ALCHEMY_API_KEY: ${ALCHEMY_API_KEY:-}
-      DRPC_API_KEY: ${DRPC_API_KEY:-}
-      BASE_CUSTOM_RPC_URL: ${BASE_CUSTOM_RPC_URL:-}
-      ROBINHOOD_CUSTOM_RPC_URL: ${ROBINHOOD_CUSTOM_RPC_URL:-}
-      ETH_CUSTOM_RPC_URL: ${ETH_CUSTOM_RPC_URL:-}
-      BSC_CUSTOM_RPC_URL: ${BSC_CUSTOM_RPC_URL:-}
-      XLAYER_CUSTOM_RPC_URL: ${XLAYER_CUSTOM_RPC_URL:-}
-      INK_CUSTOM_RPC_URL: ${INK_CUSTOM_RPC_URL:-}
-      HYPEREVM_CUSTOM_RPC_URL: ${HYPEREVM_CUSTOM_RPC_URL:-}
-      HEDERA_CUSTOM_RPC_URL: ${HEDERA_CUSTOM_RPC_URL:-}
-      ARBITRUM_CUSTOM_RPC_URL: ${ARBITRUM_CUSTOM_RPC_URL:-}
-    mem_limit: 32m
-
-  erpc:
-    image: ghcr.io/erpc/erpc:0.5.0
-    restart: unless-stopped
-    working_dir: /etc/erpc
-    depends_on:
-      erpc-config:
-        condition: service_completed_successfully
-    command:
-      - /erpc-server
-      - --require-config
-    volumes:
-      - erpc_config:/etc/erpc:ro
-    environment:
-      ERPC_LOG_LEVEL: ${ERPC_LOG_LEVEL:-info}
-      ERPC_CACHE_MAX_ITEMS: ${ERPC_CACHE_MAX_ITEMS:-25000}
-      ERPC_CACHE_MAX_TOTAL_SIZE: ${ERPC_CACHE_MAX_TOTAL_SIZE:-64MB}
-      ALCHEMY_API_KEY: ${ALCHEMY_API_KEY:-}
-      DRPC_API_KEY: ${DRPC_API_KEY:-}
-      BASE_CUSTOM_RPC_URL: ${BASE_CUSTOM_RPC_URL:-}
-      ROBINHOOD_CUSTOM_RPC_URL: ${ROBINHOOD_CUSTOM_RPC_URL:-}
-      ETH_CUSTOM_RPC_URL: ${ETH_CUSTOM_RPC_URL:-}
-      BSC_CUSTOM_RPC_URL: ${BSC_CUSTOM_RPC_URL:-}
-      XLAYER_CUSTOM_RPC_URL: ${XLAYER_CUSTOM_RPC_URL:-}
-      INK_CUSTOM_RPC_URL: ${INK_CUSTOM_RPC_URL:-}
-      HYPEREVM_CUSTOM_RPC_URL: ${HYPEREVM_CUSTOM_RPC_URL:-}
-      HEDERA_CUSTOM_RPC_URL: ${HEDERA_CUSTOM_RPC_URL:-}
-      ARBITRUM_CUSTOM_RPC_URL: ${ARBITRUM_CUSTOM_RPC_URL:-}
-    labels:
-      prometheus.scrape: "true"
-      prometheus.port: "4001"
-      prometheus.path: "/metrics"
-      prometheus.job: "erpc"
-    mem_limit: 192m
-    cpus: 0.5
-    networks:
-      coolify:
-        aliases:
-          - stockchain-erpc
-
-volumes:
-  erpc_config:
 
 networks:
   coolify:

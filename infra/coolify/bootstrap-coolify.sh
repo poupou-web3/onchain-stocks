@@ -249,8 +249,9 @@ def ensure_image_app(name: str, image: str, ports_exposes: str, patch_extra: dic
     return uuid
 
 
-# 4. Provision all 4 resources
-platform_uuid = ensure_compose_app("platform", "/infra/coolify/platform.compose.yml", "4000")
+# 4. Provision all 5 resources
+platform_uuid = ensure_compose_app("platform", "/infra/coolify/platform.compose.yml", "20241")
+erpc_uuid = ensure_compose_app("erpc", "/infra/coolify/erpc.compose.yml", "4000")
 monitoring_uuid = ensure_compose_app("monitoring", "/infra/monitoring/docker-compose.yml", "3000")
 
 api_patch = {
@@ -277,12 +278,17 @@ indexer_uuid = ensure_image_app(
 tunnel_token = os.environ.get("TUNNEL_TOKEN", "").strip()
 if tunnel_token:
     pairs = [("TUNNEL_TOKEN", tunnel_token)]
-    for k in ("ERPC_BUNDLE_B64", "ALCHEMY_API_KEY", "DRPC_API_KEY"):
-        val = os.environ.get(k, "").strip()
-        if val:
-            pairs.append((k, val))
     curl_api("PATCH", f"/applications/{platform_uuid}/envs/bulk", env_payload(pairs))
     print(f"==> Synced {len(pairs)} env var(s) to platform")
+
+erpc_pairs = []
+for k in ("ERPC_BUNDLE_B64", "ALCHEMY_API_KEY", "DRPC_API_KEY"):
+    val = os.environ.get(k, "").strip()
+    if val:
+        erpc_pairs.append((k, val))
+if erpc_pairs:
+    curl_api("PATCH", f"/applications/{erpc_uuid}/envs/bulk", env_payload(erpc_pairs))
+    print(f"==> Synced {len(erpc_pairs)} env var(s) to erpc")
 
 grafana_pw = os.environ.get("GRAFANA_ADMIN_PASSWORD", "").strip()
 if grafana_pw:
@@ -368,6 +374,7 @@ if DATABASE_URL:
 if DEPLOY_NOW:
     for label, uuid in [
         ("platform", platform_uuid),
+        ("erpc", erpc_uuid),
         ("monitoring", monitoring_uuid),
         ("stockchain-api", api_uuid),
         ("stockchain-indexer", indexer_uuid),
@@ -378,6 +385,7 @@ if DEPLOY_NOW:
 # 7. Persist UUIDs
 out_lines = [
     f"COOLIFY_PLATFORM_UUID={platform_uuid}",
+    f"COOLIFY_ERPC_UUID={erpc_uuid}",
     f"COOLIFY_MONITORING_UUID={monitoring_uuid}",
     f"COOLIFY_API_UUID={api_uuid}",
     f"COOLIFY_INDEXER_UUID={indexer_uuid}",

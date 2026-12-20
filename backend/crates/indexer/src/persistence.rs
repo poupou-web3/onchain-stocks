@@ -304,6 +304,8 @@ fn canonical_isin_alias(isin: &str) -> &str {
     match isin {
         // ExxonMobil NJ -> TX redomiciliation (US30231G1022 -> US30233Q1085)
         "US30231G1022" | "US30233Q1085" => "US30233Q1085",
+        // Honeywell Aerospace (HONA) spin-off + 1-for-2 reverse split (June 29, 2026)
+        "US4385161066" | "US4385162056" => "US4385162056",
         other => other,
     }
 }
@@ -474,6 +476,9 @@ mod tests {
         assert!(isins_compatible("KYG254571055", "USG254571056"));
         // ExxonMobil corporate redomiciliation
         assert!(isins_compatible("US30231G1022", "US30233Q1085"));
+        // Honeywell Aerospace spin-off + 1-for-2 reverse split (June 29, 2026)
+        assert!(isins_compatible("US4385161066", "US4385162056"));
+        assert!(isins_compatible("US4385162056", "US4385161066"));
         // Distinct securities must still conflict
         assert!(!isins_compatible("US0000000000", "US9999999999"));
         assert!(!isins_compatible("US01609W1027", "US0970231058"));

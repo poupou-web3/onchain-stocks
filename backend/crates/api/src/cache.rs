@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
-const DEFAULT_MAX_MB: u64 = 32;
+const DEFAULT_MAX_MB: u64 = 64;
 const MAX_CACHE_ENTRY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CAPTURE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_KEY_LEN: usize = 512;

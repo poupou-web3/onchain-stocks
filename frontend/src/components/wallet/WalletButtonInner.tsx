@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  WagmiProvider,
   useAccount,
   useBalance,
   useConnect,
   useConnectors,
   useDisconnect,
-  useSwitchChain,
 } from 'wagmi'
 import { Check, ChevronDown, Copy, ExternalLink, LogOut, Wallet, X } from 'lucide-react'
 import { shortenAddress } from '~/lib/format'
@@ -18,23 +16,24 @@ import {
   formatTokenUnits,
   getWagmiConfig,
   isSupportedEvmChainId,
-  robinhoodChain,
   type SupportedEvmChainId,
 } from '~/lib/web3'
 import { chain } from '~/lib/chains'
 import { ChainDot, WarnIcon } from '~/components/ui/primitives'
 import { useWalletModal } from './Web3Provider'
+import { WagmiIslandProvider } from './WagmiIslandProvider'
+import { useReliableSwitchChain } from './useReliableSwitchChain'
 
-export default function WalletButtonInner({ compact = false }: { compact?: boolean }) {
+export default function WalletButtonInner() {
   const [wagmiConfig] = useState(() => getWagmiConfig())
   return (
-    <WagmiProvider config={wagmiConfig} reconnectOnMount={!compact}>
-      <WalletButtonContent compact={compact} />
-    </WagmiProvider>
+    <WagmiIslandProvider config={wagmiConfig}>
+      <WalletButtonContent />
+    </WagmiIslandProvider>
   )
 }
 
-function WalletButtonContent({ compact = false }: { compact?: boolean }) {
+function WalletButtonContent() {
   const [mounted, setMounted] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -47,12 +46,21 @@ function WalletButtonContent({ compact = false }: { compact?: boolean }) {
     query: { enabled: Boolean(address && isSupportedEvmChainId(chainId)) },
   })
   const { disconnect } = useDisconnect()
-  const { switchChain, isPending: isSwitching, error: switchError } = useSwitchChain()
+  const {
+    switchChain,
+    isPending: isSwitching,
+    error: switchError,
+    reset: resetSwitchError,
+  } = useReliableSwitchChain()
   const { isOpen: modalOpen, openModal, closeModal } = useWalletModal()
 
   useEffect(() => {
     setMounted(true)
   }, [])
+
+  useEffect(() => {
+    if (isConnected && modalOpen) closeModal()
+  }, [isConnected, modalOpen, closeModal])
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -73,19 +81,12 @@ function WalletButtonContent({ compact = false }: { compact?: boolean }) {
   }, [closeModal])
 
   const handleSwitchChain = (targetId: SupportedEvmChainId) => {
-    if (targetId === robinhoodChain.id) {
-      switchChain({
-        chainId: targetId,
-        addEthereumChainParameter: {
-          chainName: robinhoodChain.name,
-          nativeCurrency: robinhoodChain.nativeCurrency,
-          rpcUrls: [...robinhoodChain.rpcUrls.default.http],
-          blockExplorerUrls: [robinhoodChain.blockExplorers.default.url],
-        },
-      })
-    } else {
-      switchChain({ chainId: targetId })
+    if (chainId === targetId) {
+      resetSwitchError()
+      setMenuOpen(false)
+      return
     }
+    void switchChain(targetId)
   }
 
   const copyAddress = () => {
@@ -101,11 +102,11 @@ function WalletButtonContent({ compact = false }: { compact?: boolean }) {
         <button
           type="button"
           onClick={openModal}
-          className={`h-9 shrink-0 whitespace-nowrap rounded-lg border-0 bg-ink text-[13px] font-semibold text-canvas transition-colors hover:bg-white ${compact ? 'px-3' : 'px-4'}`}
+          className="h-9 shrink-0 whitespace-nowrap rounded-lg border-0 bg-ink px-3 text-[13px] font-semibold text-canvas transition-colors hover:bg-white md:px-4"
         >
-          {compact ? 'Connect' : 'Connect wallet'}
+          Connect<span className="hidden md:inline"> wallet</span>
         </button>
-        {!compact && modalOpen && <ConnectWalletModal onClose={closeModal} />}
+        {modalOpen && <ConnectWalletModal onClose={closeModal} />}
       </>
     )
   }
@@ -202,7 +203,7 @@ function WalletButtonContent({ compact = false }: { compact?: boolean }) {
                 )
               })}
             </div>
-            {switchError && <p className="mt-2 text-xs text-warn">{switchError.message.split('\n')[0]}</p>}
+            {switchError && <p className="mt-2 text-xs text-warn">{switchError}</p>}
           </div>
 
           <div className="p-2">
@@ -220,8 +221,6 @@ function WalletButtonContent({ compact = false }: { compact?: boolean }) {
           </div>
         </div>
       )}
-
-      {!compact && modalOpen && <ConnectWalletModal onClose={closeModal} />}
     </div>
   )
 }

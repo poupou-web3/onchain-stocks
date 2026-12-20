@@ -13,11 +13,12 @@ import type { UniswapQuoteRequest } from '~/lib/uniswapApi'
 const wallet = vi.hoisted(() => ({
   account: {address:'0x1111111111111111111111111111111111111111',chainId:8453,isConnected:true},
   config:{}, read:vi.fn(), send:vi.fn(), wait:vi.fn(), quote:vi.fn(), build:vi.fn(), sign:vi.fn(),
-  fetchConfig:vi.fn(),
+  fetchConfig:vi.fn(), switchChainAsync:vi.fn(), resetSwitch:vi.fn(),
 }))
 vi.mock('wagmi',async original => ({
   ...await original<typeof import('wagmi')>(), useAccount:()=>wallet.account, useConfig:()=>wallet.config,
-  useReadContract:()=>({data:1000006000n}),useBalance:()=>({}),useSwitchChain:()=>({}),
+  useReadContract:()=>({data:1000006000n}),useBalance:()=>({}),
+  useSwitchChain:()=>({switchChainAsync:wallet.switchChainAsync, reset:wallet.resetSwitch}),
   useSendTransaction:()=>({sendTransactionAsync:wallet.send}),useSignTypedData:()=>({signTypedDataAsync:wallet.sign}),
 }))
 vi.mock('wagmi/actions',async original => ({
@@ -57,6 +58,8 @@ beforeEach(()=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
   sessionStorage.clear()
   vi.clearAllMocks()
+  wallet.account.chainId = 8453
+  wallet.switchChainAsync.mockResolvedValue(undefined)
   div=document.createElement('div')
   document.body.appendChild(div)
   root=createRoot(div)
@@ -234,5 +237,19 @@ describe('connected swap widget',()=>{
     await act(async()=>retry!.click())
     await act(async()=>{ await new Promise(resolve=>setTimeout(resolve,10)) })
     expect(button('Approve USDC')?.disabled).toBe(false)
+  })
+  it('shows a visible error banner and dismiss button when switching networks is rejected',async()=>{
+    wallet.account.chainId = 1
+    wallet.switchChainAsync.mockRejectedValueOnce({code:4001, message:'User rejected the request.'})
+    await render()
+    const switchBtn = button('Switch to Base')
+    expect(switchBtn).toBeDefined()
+    await act(async()=>switchBtn!.click())
+    expect(wallet.switchChainAsync).toHaveBeenCalledTimes(1)
+    expect(div.textContent).toContain('Network switch rejected in wallet.')
+    const dismissBtn = button('Dismiss')
+    expect(dismissBtn).toBeDefined()
+    await act(async()=>dismissBtn!.click())
+    expect(div.textContent).not.toContain('Network switch rejected in wallet.')
   })
 })

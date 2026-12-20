@@ -6,7 +6,6 @@ import {
   useReadContract,
   useSendTransaction,
   useSignTypedData,
-  useSwitchChain,
   useConfig,
 } from 'wagmi'
 import { encodeFunctionData, formatUnits, parseAbi, type Address } from 'viem'
@@ -45,7 +44,6 @@ import {
   formatTokenUnits,
   isEvmAddress,
   isUniswapDexId,
-  robinhoodChain,
   safeParseUnits,
   type QuoteTokenOption,
   type SupportedEvmChainId,
@@ -58,6 +56,7 @@ import {
 } from '~/lib/uniswapApi'
 import { chainMeta, shortProviderName } from '~/components/chips/Badges'
 import { useWalletModal } from '~/components/wallet/Web3Provider'
+import { useReliableSwitchChain } from '~/components/wallet/useReliableSwitchChain'
 import { QuoteTokenPicker, VenuePicker } from './SwapPickers'
 
 const SLIPPAGE_PRESETS_BPS = [10, 50, 100, 200] // 0.1%, 0.5%, 1.0%, 2.0%
@@ -136,7 +135,12 @@ export function UniswapSwapWidget({
 
   const { address, chainId: walletChainId, isConnected } = useAccount()
   const { openModal } = useWalletModal()
-  const { switchChain, isPending: isSwitchingChain } = useSwitchChain()
+  const {
+    switchChain,
+    isPending: isSwitchingChain,
+    error: switchChainError,
+    reset: resetSwitchChainError,
+  } = useReliableSwitchChain()
   const { signTypedDataAsync } = useSignTypedData()
   const { sendTransactionAsync } = useSendTransaction()
 
@@ -414,21 +418,13 @@ export function UniswapSwapWidget({
   }
   const wrongNetwork = Boolean(mounted && isConnected && targetChainId && walletChainId !== targetChainId)
 
+  useEffect(() => {
+    resetSwitchChainError()
+  }, [targetChainId, resetSwitchChainError])
+
   const handleSwitchToTargetChain = () => {
     if (!targetChainId) return
-    if (targetChainId === robinhoodChain.id) {
-      switchChain({
-        chainId: targetChainId,
-        addEthereumChainParameter: {
-          chainName: robinhoodChain.name,
-          nativeCurrency: robinhoodChain.nativeCurrency,
-          rpcUrls: [...robinhoodChain.rpcUrls.default.http],
-          blockExplorerUrls: [robinhoodChain.blockExplorers.default.url],
-        },
-      })
-    } else {
-      switchChain({ chainId: targetChainId })
-    }
+    void switchChain(targetChainId)
   }
 
   const handleFlipSide = () => {
@@ -1167,6 +1163,22 @@ export function UniswapSwapWidget({
           </button>
         )}
       </div>
+
+      {wrongNetwork && switchChainError && (
+        <div className="flex items-start justify-between gap-2 rounded-lg border border-warn-line bg-warn-bg px-3 py-2.5 text-xs text-warn-soft">
+          <div className="flex min-w-0 items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span className="break-words">{switchChainError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={resetSwitchChainError}
+            className="shrink-0 rounded-md border border-current bg-transparent px-2 py-0.5 text-xs font-medium"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Transaction status */}
       {txError && (

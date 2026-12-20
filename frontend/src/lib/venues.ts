@@ -181,12 +181,15 @@ export function priceSummary(venues: TradeVenue[]): PriceSummary {
 
 /** Jupiter swap link for a Solana venue: USDC in for a buy, the token in for a sell. */
 export function jupiterUrl(v: Pick<TradeVenue, 'address'>, side: 'buy' | 'sell'): string {
-  const pair = side === 'buy' ? `${SOLANA_USDC_MINT}-${v.address}` : `${v.address}-${SOLANA_USDC_MINT}`
-  return `https://jup.ag/swap/${pair}`
+  const mint = v.address.trim()
+  const sell = side === 'buy' ? SOLANA_USDC_MINT : mint
+  const buy = side === 'buy' ? mint : SOLANA_USDC_MINT
+  const params = new URLSearchParams({ sell, buy })
+  return `https://jup.ag/swap?${params.toString()}`
 }
 
 /** Where to send someone who wants to trade a venue Stocks 0nchain does not sign. */
 export function externalTradeUrl(v: TradeVenue, side: 'buy' | 'sell'): string | null {
-  if (chain(v.chain).swap === 'jupiter') return jupiterUrl(v, side)
+  if (chain(v.chain).swap === 'jupiter') return v.address.trim() ? jupiterUrl(v, side) : null
   return v.bestPool?.pair_url ?? v.deepestPool?.pair_url ?? v.deployment.largest_pool_pair_url ?? null
 }

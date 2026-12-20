@@ -103,11 +103,11 @@ function TradePage() {
     [addressHits],
   )
 
-  // A new stock (or a new link) resets the venue choice.
+  // A new stock, chain filter, or deep link resets the venue choice.
   useEffect(() => {
     setChosenId(search.deploymentId ?? null)
     setPinned(search.poolId || search.quote ? { poolId: search.poolId ?? null, quoteAddress: search.quote ?? null } : null)
-  }, [ticker, search.deploymentId, search.poolId, search.quote])
+  }, [ticker, search.chain, search.deploymentId, search.poolId, search.quote])
 
   const chains = picker?.chains ?? []
   const stocks = picker?.stocks ?? []
@@ -135,8 +135,9 @@ function TradePage() {
     () => rankVenues(scoped, venueQuoteInput, side, usd, summary.ref ?? 0),
     [scoped, side, usd, summary.ref],
   )
+  const selectable = chainFilter === 'all' ? venues : scoped
   const selected =
-    venues.find((v) => v.id === chosenId) ?? (ranked[0] && ranked[0].est.out > 0 ? ranked[0].item : scoped[0]) ?? null
+    selectable.find((v) => v.id === chosenId) ?? (ranked[0] && ranked[0].est.out > 0 ? ranked[0].item : scoped[0]) ?? null
   const maxTvl = Math.max(1, ...scoped.map((v) => v.tvl))
   const noPool = venues.filter((v) => v.pools === 0 && (chainFilter === 'all' || v.chain === chainFilter)).length
 

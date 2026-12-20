@@ -281,14 +281,16 @@ function EstimatePanel({
             <span className="num mt-2 block text-xs text-muted">≈ {fmtUsd2(usd)} at the reference price</span>
           )}
         </label>
-        <span
-          aria-hidden="true"
-          className="absolute left-1/2 top-[58%] grid h-[30px] w-[30px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-lg border-[3px] border-surface bg-chip"
+        <button
+          type="button"
+          onClick={() => onSideChange(side === 'buy' ? 'sell' : 'buy')}
+          aria-label="Switch direction"
+          className="absolute left-1/2 top-[58%] z-10 grid h-8 w-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-lg border-[3px] border-surface bg-chip text-ink hover:bg-strong"
         >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#E8ECF1" strokeWidth="2">
-            <path d="M12 5v14M6 13l6 6 6-6" />
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M7 16V4m0 0L3 8m4-4l4 4M17 8v12m0 0l4-4m-4 4l-4-4" />
           </svg>
-        </span>
+        </button>
         <div className="rounded-[10px] bg-raised p-3.5">
           <div className="text-xs text-muted">You receive (estimate)</div>
           <div className="mt-1.5 flex items-center gap-2.5">

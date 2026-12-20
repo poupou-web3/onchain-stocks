@@ -164,12 +164,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
           <LiveIndicator />
 
-          <div className="hidden md:block">
-            <WalletButton />
-          </div>
-          <div className="md:hidden">
-            <WalletButton compact />
-          </div>
+          <WalletButton />
         </div>
       </header>
 

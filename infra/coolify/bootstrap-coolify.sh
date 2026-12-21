@@ -2,9 +2,9 @@
 set -euo pipefail
 
 # Idempotent 1-command Coolify v4 REST API bootstrapper for Stocks 0nchain.
-# Creates/reuses the project and all 4 resources (platform, monitoring, stockchain-api,
-# stockchain-indexer), applies memory limits & preserve-repository settings, and syncs
-# any provided environment variables so you never have to configure anything in Coolify's UI.
+# Creates/reuses the project and all 6 resources (platform, erpc, postgres, monitoring,
+# stockchain-api, stockchain-indexer), applies memory limits & preserve-repository settings,
+# and syncs any provided environment variables so you never have to configure anything in Coolify's UI.
 #
 # Required env:
 #   COOLIFY_URL=https://ops-coolify.0nchain.dev   (or http://127.0.0.1:8000 via SSH forward)
@@ -23,13 +23,16 @@ set -euo pipefail
 #
 # Optional app env vars synced via PATCH /envs/bulk when provided:
 #   platform:           TUNNEL_TOKEN, ALCHEMY_API_KEY, DRPC_API_KEY
+#   postgres:           POSTGRES_PASSWORD, BACKUP_S3_*, BACKUP_GCS_*,
+#                       GCP_SERVICE_ACCOUNT_JSON_B64, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
 #   monitoring:         GRAFANA_DOMAIN, GRAFANA_ADMIN_USER, GRAFANA_ADMIN_PASSWORD,
 #                       TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, SITE_URL
-#   stockchain-api:     DATABASE_URL (or SUPABASE_DATABASE_URL_SESSION), ORIGIN_API_HOSTNAME,
-#                       ORIGIN_SHARED_SECRET, TREASURY_ADDRESS, TURNSTILE_SECRET_KEY,
-#                       UNISWAP_API_KEY, PUBSUB_TOPIC (or GCP_PUBSUB_TOPIC),
+#   stockchain-api:     POSTGRES_PASSWORD (or DATABASE_URL / SUPABASE_DATABASE_URL_SESSION),
+#                       ORIGIN_API_HOSTNAME, ORIGIN_SHARED_SECRET, TREASURY_ADDRESS,
+#                       TURNSTILE_SECRET_KEY, UNISWAP_API_KEY, PUBSUB_TOPIC (or GCP_PUBSUB_TOPIC),
 #                       GCP_SERVICE_ACCOUNT_JSON_B64, SOLANA_RPC_URL, RUST_LOG
-#   stockchain-indexer: DATABASE_URL (or SUPABASE_DATABASE_URL_SESSION), SOLANA_RPC_URL, RUST_LOG
+#   stockchain-indexer: POSTGRES_PASSWORD (or DATABASE_URL / SUPABASE_DATABASE_URL_SESSION),
+#                       SOLANA_RPC_URL, RUST_LOG
 
 : "${COOLIFY_URL:?Set COOLIFY_URL (e.g. https://ops-coolify.0nchain.dev or http://127.0.0.1:8000)}"
 : "${COOLIFY_API_TOKEN:?Set COOLIFY_API_TOKEN before running}"
@@ -39,6 +42,7 @@ import json
 import os
 import subprocess
 import tempfile
+import urllib.parse
 
 BASE_URL = (
     os.environ.get("COOLIFY_API_BASE", "").strip()
@@ -59,10 +63,18 @@ RUST_LOG = os.environ.get("RUST_LOG", "info").strip()
 DEPLOY_NOW = os.environ.get("DEPLOY_NOW", "false").strip().lower() in ("1", "true", "yes")
 OUTPUT_ENV_FILE = os.environ.get("OUTPUT_ENV_FILE", "").strip()
 
-DATABASE_URL = (
-    os.environ.get("DATABASE_URL", "").strip()
-    or os.environ.get("SUPABASE_DATABASE_URL_SESSION", "").strip()
-)
+POSTGRES_PASSWORD = os.environ.get("POSTGRES_PASSWORD", "").strip()
+USE_HETZNER_DB = bool(POSTGRES_PASSWORD)
+if USE_HETZNER_DB:
+    encoded_pg_pw = urllib.parse.quote(POSTGRES_PASSWORD, safe="")
+    DATABASE_URL = f"postgres://stocks:{encoded_pg_pw}@stockchain-postgres:5432/tokenized_stocks"
+    LOCAL_DATABASE_URL = f"postgres://stocks:{encoded_pg_pw}@postgres:5432/tokenized_stocks"
+else:
+    DATABASE_URL = (
+        os.environ.get("DATABASE_URL", "").strip()
+        or os.environ.get("SUPABASE_DATABASE_URL_SESSION", "").strip()
+    )
+    LOCAL_DATABASE_URL = ""
 PUBSUB_TOPIC = (
     os.environ.get("PUBSUB_TOPIC", "").strip()
     or os.environ.get("GCP_PUBSUB_TOPIC", "").strip()
@@ -249,9 +261,10 @@ def ensure_image_app(name: str, image: str, ports_exposes: str, patch_extra: dic
     return uuid
 
 
-# 4. Provision all 5 resources
+# 4. Provision all 6 resources
 platform_uuid = ensure_compose_app("platform", "/infra/coolify/platform.compose.yml", "20241")
 erpc_uuid = ensure_compose_app("erpc", "/infra/coolify/erpc.compose.yml", "4000")
+postgres_uuid = ensure_compose_app("postgres", "/infra/coolify/postgres.compose.yml", "9187")
 monitoring_uuid = ensure_compose_app("monitoring", "/infra/monitoring/docker-compose.yml", "3000")
 
 api_patch = {
@@ -290,6 +303,35 @@ if erpc_pairs:
     curl_api("PATCH", f"/applications/{erpc_uuid}/envs/bulk", env_payload(erpc_pairs))
     print(f"==> Synced {len(erpc_pairs)} env var(s) to erpc")
 
+if POSTGRES_PASSWORD:
+    pg_pairs = [
+        ("POSTGRES_USER", "stocks"),
+        ("POSTGRES_PASSWORD", POSTGRES_PASSWORD),
+        ("POSTGRES_DB", "tokenized_stocks"),
+        ("LOCAL_DATABASE_URL", LOCAL_DATABASE_URL),
+        ("INDEXER_IMAGE_TAG", IMAGE_TAG),
+    ]
+    for k in (
+        "BACKUP_S3_BUCKET",
+        "BACKUP_S3_ENDPOINT",
+        "BACKUP_S3_ACCESS_KEY_ID",
+        "BACKUP_S3_SECRET_ACCESS_KEY",
+        "BACKUP_S3_PROVIDER",
+        "BACKUP_S3_REGION",
+        "BACKUP_S3_PREFIX",
+        "BACKUP_GCS_BUCKET",
+        "BACKUP_GCS_SA_JSON_B64",
+        "BACKUP_GCS_PREFIX",
+        "GCP_SERVICE_ACCOUNT_JSON_B64",
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_CHAT_ID",
+    ):
+        val = os.environ.get(k, "").strip()
+        if val:
+            pg_pairs.append((k, val))
+    curl_api("PATCH", f"/applications/{postgres_uuid}/envs/bulk", env_payload(pg_pairs))
+    print(f"==> Synced {len(pg_pairs)} env var(s) to postgres")
+
 grafana_pw = os.environ.get("GRAFANA_ADMIN_PASSWORD", "").strip()
 if grafana_pw:
     pairs = [
@@ -312,8 +354,8 @@ if DATABASE_URL:
         ("SITE_URL", SITE_URL),
         ("TRUST_PROXY", "true"),
         ("ENABLE_BACKGROUND_SYNC", "false"),
-        ("SKIP_MIGRATIONS", "true"),
-        ("DB_MAX_CONNECTIONS", "5"),
+        ("SKIP_MIGRATIONS", "false" if USE_HETZNER_DB else "true"),
+        ("DB_MAX_CONNECTIONS", "10" if USE_HETZNER_DB else "5"),
         ("METRICS_PORT", "9091"),
         ("ERPC_BASE_URL", "http://stockchain-erpc:4000/main/evm"),
         ("LOG_FORMAT", "json"),
@@ -353,7 +395,7 @@ if DATABASE_URL:
     idx_pairs = [
         ("DATABASE_URL", DATABASE_URL),
         ("SKIP_MIGRATIONS", "true"),
-        ("DB_MAX_CONNECTIONS", "2"),
+        ("DB_MAX_CONNECTIONS", "4" if USE_HETZNER_DB else "2"),
         ("ERPC_BASE_URL", "http://stockchain-erpc:4000/main/evm"),
         ("LOG_FORMAT", "json"),
         ("RUST_LOG", RUST_LOG),
@@ -375,6 +417,7 @@ if DEPLOY_NOW:
     for label, uuid in [
         ("platform", platform_uuid),
         ("erpc", erpc_uuid),
+        ("postgres", postgres_uuid),
         ("monitoring", monitoring_uuid),
         ("stockchain-api", api_uuid),
         ("stockchain-indexer", indexer_uuid),
@@ -386,6 +429,7 @@ if DEPLOY_NOW:
 out_lines = [
     f"COOLIFY_PLATFORM_UUID={platform_uuid}",
     f"COOLIFY_ERPC_UUID={erpc_uuid}",
+    f"COOLIFY_POSTGRES_UUID={postgres_uuid}",
     f"COOLIFY_MONITORING_UUID={monitoring_uuid}",
     f"COOLIFY_API_UUID={api_uuid}",
     f"COOLIFY_INDEXER_UUID={indexer_uuid}",

@@ -13,6 +13,10 @@ on:
         description: 'Also sync env vars & redeploy Coolify platform + monitoring stacks'
         type: boolean
         default: false
+      sync_postgres:
+        description: 'Also sync env vars & redeploy Coolify postgres stack (never migrates data)'
+        type: boolean
+        default: false
 
 concurrency:
   group: deploy-prod
@@ -102,8 +106,78 @@ jobs:
   migrate:
     needs: build
     runs-on: ubuntu-latest
+    outputs:
+      db_backend: ${{ steps.detect.outputs.db_backend }}
     steps:
+      - name: Detect active database backend (hetzner vs supabase)
+        id: detect
+        env:
+          VAR_DB_BACKEND: ${{ vars.DB_BACKEND }}
+          SUPABASE_DATABASE_URL_SESSION: ${{ secrets.SUPABASE_DATABASE_URL_SESSION }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          COOLIFY_DOMAIN: ${{ secrets.COOLIFY_DOMAIN }}
+          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+          COOLIFY_API_UUID: ${{ secrets.COOLIFY_API_UUID }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          BACKEND="$(python3 - <<'PY'
+          import json, os, subprocess, tempfile
+
+          var_backend = os.environ.get("VAR_DB_BACKEND", "").strip().lower()
+          if var_backend in ("hetzner", "supabase"):
+              print(var_backend)
+              raise SystemExit(0)
+
+          supa = os.environ.get("SUPABASE_DATABASE_URL_SESSION", "").strip()
+          pg_pw = os.environ.get("POSTGRES_PASSWORD", "").strip()
+          if not supa and pg_pw:
+              print("hetzner")
+              raise SystemExit(0)
+
+          domain = os.environ.get("COOLIFY_DOMAIN", "").strip()
+          token = os.environ.get("COOLIFY_API_TOKEN", "").strip()
+          app_uuid = os.environ.get("COOLIFY_API_UUID", "").strip()
+          cf_id = os.environ.get("CF_ACCESS_CLIENT_ID", "").strip()
+          cf_sec = os.environ.get("CF_ACCESS_CLIENT_SECRET", "").strip()
+
+          if domain and token and app_uuid:
+              cfg_fd, cfg_path = tempfile.mkstemp(prefix="coolify-detect-", suffix=".cfg")
+              try:
+                  with os.fdopen(cfg_fd, "w", encoding="utf-8") as fh:
+                      esc_tok = token.replace("\\", "\\\\").replace('"', '\\"')
+                      fh.write(f'header = "Authorization: Bearer {esc_tok}"\n')
+                      if cf_id and cf_sec:
+                          esc_id = cf_id.replace("\\", "\\\\").replace('"', '\\"')
+                          esc_sec = cf_sec.replace("\\", "\\\\").replace('"', '\\"')
+                          fh.write(f'header = "CF-Access-Client-Id: {esc_id}"\n')
+                          fh.write(f'header = "CF-Access-Client-Secret: {esc_sec}"\n')
+                  os.chmod(cfg_path, 0o600)
+                  proc = subprocess.run(
+                      ["curl", "-fsS", "--max-time", "15", "-K", cfg_path, "-H", "Accept: application/json",
+                       f"https://{domain}/api/v1/applications/{app_uuid}"],
+                      capture_output=True, check=False,
+                  )
+              finally:
+                  try:
+                      os.unlink(cfg_path)
+                  except OSError:
+                      pass
+              if proc.returncode == 0 and proc.stdout.strip():
+                  app = json.loads(proc.stdout.decode("utf-8", errors="replace"))
+                  if "[db:hetzner]" in (app.get("description") or ""):
+                      print("hetzner")
+                      raise SystemExit(0)
+
+          print("supabase")
+          PY
+          )"
+          echo "Detected active DB backend: ${BACKEND}"
+          echo "db_backend=${BACKEND}" >> "${GITHUB_OUTPUT}"
+
       - name: Log in to GHCR
+        if: ${{ steps.detect.outputs.db_backend == 'supabase' }}
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -111,6 +185,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run SQLx database migrations against Supabase
+        if: ${{ steps.detect.outputs.db_backend == 'supabase' }}
         env:
           IMAGE: ${{ needs.build.outputs.image_prefix }}/indexer:${{ github.sha }}
           DATABASE_URL: ${{ secrets.SUPABASE_DATABASE_URL_SESSION }}
@@ -126,6 +201,10 @@ jobs:
             -e ERPC_BASE_URL=none \
             "${IMAGE}" migrate
 
+      - name: Skip external migrations (in-cluster API runs SQLx migrations on Hetzner Postgres)
+        if: ${{ steps.detect.outputs.db_backend == 'hetzner' }}
+        run: echo "DB backend is 'hetzner'; stockchain-api will run SQLx migrations at startup before passing /readyz."
+
   deploy-hetzner:
     needs: migrate
     runs-on: ubuntu-latest
@@ -138,7 +217,9 @@ jobs:
           COOLIFY_INDEXER_UUID: ${{ secrets.COOLIFY_INDEXER_UUID }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          DB_BACKEND: ${{ needs.migrate.outputs.db_backend }}
           SUPABASE_DATABASE_URL_SESSION: ${{ secrets.SUPABASE_DATABASE_URL_SESSION }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
           ORIGIN_API_HOSTNAME: ${{ secrets.ORIGIN_API_HOSTNAME }}
           ORIGIN_SHARED_SECRET: ${{ secrets.ORIGIN_SHARED_SECRET }}
           TREASURY_ADDRESS: ${{ secrets.TREASURY_ADDRESS }}
@@ -152,6 +233,17 @@ jobs:
           SOLANA_FREE_RPC_URLS: ${{ secrets.SOLANA_FREE_RPC_URLS }}
           SOLANA_PAID_RPC_URL: ${{ secrets.SOLANA_PAID_RPC_URL }}
           SYNC_INFRA: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_infra }}
+          SYNC_POSTGRES: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_postgres }}
+          BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+          BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          BACKUP_S3_PROVIDER: ${{ vars.BACKUP_S3_PROVIDER }}
+          BACKUP_S3_REGION: ${{ vars.BACKUP_S3_REGION }}
+          BACKUP_S3_PREFIX: ${{ vars.BACKUP_S3_PREFIX }}
+          BACKUP_GCS_BUCKET: ${{ secrets.BACKUP_GCS_BUCKET }}
+          BACKUP_GCS_SA_JSON_B64: ${{ secrets.BACKUP_GCS_SA_JSON_B64 }}
+          BACKUP_GCS_PREFIX: ${{ vars.BACKUP_GCS_PREFIX }}
           COOLIFY_PLATFORM_UUID: ${{ secrets.COOLIFY_PLATFORM_UUID }}
           COOLIFY_MONITORING_UUID: ${{ secrets.COOLIFY_MONITORING_UUID }}
           TUNNEL_TOKEN: ${{ secrets.TUNNEL_TOKEN }}
@@ -167,10 +259,15 @@ jobs:
         run: |
           set -euo pipefail
 
-          for var_name in COOLIFY_DOMAIN COOLIFY_API_TOKEN COOLIFY_API_UUID COOLIFY_INDEXER_UUID SUPABASE_DATABASE_URL_SESSION ORIGIN_API_HOSTNAME ORIGIN_SHARED_SECRET; do
+          for var_name in COOLIFY_DOMAIN COOLIFY_API_TOKEN COOLIFY_API_UUID COOLIFY_INDEXER_UUID ORIGIN_API_HOSTNAME ORIGIN_SHARED_SECRET; do
             val="${!var_name:-}"
             [ -n "${val}" ] || { echo "Missing required secret: ${var_name}" >&2; exit 1; }
           done
+          if [ "${DB_BACKEND}" = "hetzner" ]; then
+            [ -n "${POSTGRES_PASSWORD:-}" ] || { echo "Missing required secret for Hetzner DB backend: POSTGRES_PASSWORD" >&2; exit 1; }
+          else
+            [ -n "${SUPABASE_DATABASE_URL_SESSION:-}" ] || { echo "Missing required secret for Supabase DB backend: SUPABASE_DATABASE_URL_SESSION" >&2; exit 1; }
+          fi
           for mask_name in COOLIFY_DOMAIN COOLIFY_API_TOKEN COOLIFY_API_UUID COOLIFY_INDEXER_UUID ORIGIN_API_HOSTNAME; do
             echo "::add-mask::${!mask_name}"
           done
@@ -200,7 +297,7 @@ jobs:
           }
 
           API_ENVS_JSON="$(python3 - <<'PY'
-          import json, os
+          import json, os, urllib.parse
 
           def env_entry(k, v):
               return {
@@ -211,14 +308,25 @@ jobs:
                   "is_preview": False,
               }
 
+          db_backend = os.environ["DB_BACKEND"].strip()
+          if db_backend == "hetzner":
+              encoded_pw = urllib.parse.quote(os.environ["POSTGRES_PASSWORD"], safe="")
+              db_url = f"postgres://stocks:{encoded_pw}@stockchain-postgres:5432/tokenized_stocks"
+              skip_migrations = "false"
+              db_max_conn = "10"
+          else:
+              db_url = os.environ["SUPABASE_DATABASE_URL_SESSION"]
+              skip_migrations = "true"
+              db_max_conn = "5"
+
           items = [
-              ("DATABASE_URL", os.environ["SUPABASE_DATABASE_URL_SESSION"]),
+              ("DATABASE_URL", db_url),
               ("SERVICE_MODE", "all"),
               ("SITE_URL", os.environ["SITE_URL"]),
               ("TRUST_PROXY", "true"),
               ("ENABLE_BACKGROUND_SYNC", "false"),
-              ("SKIP_MIGRATIONS", "true"),
-              ("DB_MAX_CONNECTIONS", "5"),
+              ("SKIP_MIGRATIONS", skip_migrations),
+              ("DB_MAX_CONNECTIONS", db_max_conn),
               ("METRICS_PORT", "9091"),
               ("ERPC_BASE_URL", "http://stockchain-erpc:4000/main/evm"),
               ("LOG_FORMAT", "json"),
@@ -255,7 +363,7 @@ jobs:
           )"
 
           INDEXER_ENVS_JSON="$(python3 - <<'PY'
-          import json, os
+          import json, os, urllib.parse
 
           def env_entry(k, v):
               return {
@@ -266,10 +374,19 @@ jobs:
                   "is_preview": False,
               }
 
+          db_backend = os.environ["DB_BACKEND"].strip()
+          if db_backend == "hetzner":
+              encoded_pw = urllib.parse.quote(os.environ["POSTGRES_PASSWORD"], safe="")
+              db_url = f"postgres://stocks:{encoded_pw}@stockchain-postgres:5432/tokenized_stocks"
+              db_max_conn = "4"
+          else:
+              db_url = os.environ["SUPABASE_DATABASE_URL_SESSION"]
+              db_max_conn = "2"
+
           items = [
-              ("DATABASE_URL", os.environ["SUPABASE_DATABASE_URL_SESSION"]),
+              ("DATABASE_URL", db_url),
               ("SKIP_MIGRATIONS", "true"),
-              ("DB_MAX_CONNECTIONS", "2"),
+              ("DB_MAX_CONNECTIONS", db_max_conn),
               ("ERPC_BASE_URL", "http://stockchain-erpc:4000/main/evm"),
               ("LOG_FORMAT", "json"),
               ("RUST_LOG", os.environ.get("LOG_LEVEL") or "info"),
@@ -404,6 +521,44 @@ jobs:
               deploy_and_wait "monitoring" "${COOLIFY_MONITORING_UUID}" "${MONITORING_ENVS_JSON}" '{"is_preserve_repository_enabled":true}'
             else
               echo "Skipping monitoring sync (COOLIFY_MONITORING_UUID or GRAFANA_ADMIN_PASSWORD not set)"
+            fi
+          fi
+
+          if [ "${SYNC_POSTGRES}" = "true" ] && [ -n "${POSTGRES_PASSWORD:-}" ]; then
+            PG_UUID="$(coolify_curl GET "/applications" | jq -r '.[] | select(.name == "postgres") | .uuid' | head -n 1)"
+            if [ -n "${PG_UUID}" ]; then
+              echo "::add-mask::${PG_UUID}"
+              POSTGRES_ENVS_JSON="$(python3 - <<'PY'
+          import json, os, urllib.parse
+
+          def env_entry(k, v):
+              return {"key": k, "value": v, "is_literal": True, "is_multiline": False, "is_preview": False}
+
+          pw = os.environ["POSTGRES_PASSWORD"]
+          local_url = f"postgres://stocks:{urllib.parse.quote(pw, safe='')}@postgres:5432/tokenized_stocks"
+          items = [
+              ("POSTGRES_USER", "stocks"),
+              ("POSTGRES_PASSWORD", pw),
+              ("POSTGRES_DB", "tokenized_stocks"),
+              ("LOCAL_DATABASE_URL", local_url),
+              ("INDEXER_IMAGE_TAG", "prod"),
+          ]
+          for k in (
+              "BACKUP_S3_BUCKET", "BACKUP_S3_ENDPOINT", "BACKUP_S3_ACCESS_KEY_ID",
+              "BACKUP_S3_SECRET_ACCESS_KEY", "BACKUP_S3_PROVIDER", "BACKUP_S3_REGION",
+              "BACKUP_S3_PREFIX", "BACKUP_GCS_BUCKET", "BACKUP_GCS_SA_JSON_B64",
+              "BACKUP_GCS_PREFIX", "GCP_SERVICE_ACCOUNT_JSON_B64",
+              "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
+          ):
+              val = os.environ.get(k, "").strip()
+              if val:
+                  items.append((k, val))
+          print(json.dumps({"data": [env_entry(k, v) for k, v in items]}))
+          PY
+              )"
+              deploy_and_wait "postgres" "${PG_UUID}" "${POSTGRES_ENVS_JSON}" '{"is_preserve_repository_enabled":true}'
+            else
+              echo "Skipping postgres sync (no Coolify app named 'postgres' found; run migrate-supabase-to-hetzner.yml first)"
             fi
           fi
 

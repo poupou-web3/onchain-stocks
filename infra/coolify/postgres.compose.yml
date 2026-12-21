@@ -1,0 +1,201 @@
+# Coolify Docker Compose Stack: Self-Hosted PostgreSQL 17 (CX23-tuned)
+#
+# Coolify configuration:
+#   - Base Directory: /
+#   - Docker Compose Location: /infra/coolify/postgres.compose.yml
+#   - Preserve Repository During Deployment: ON (required for mounted config & scripts)
+#   - Required env vars: POSTGRES_PASSWORD
+#   - Optional migration env vars (auto-set & cleared by migrate-supabase-to-hetzner.yml):
+#       MIGRATE_FROM_SUPABASE_URL, MIGRATION_RUN_ID, MIGRATION_ALLOW_OVERWRITE,
+#       LOCAL_DATABASE_URL, INDEXER_IMAGE_TAG
+#   - Optional offsite backup env vars (R2/S3 or GCS):
+#       BACKUP_S3_BUCKET, BACKUP_S3_ENDPOINT, BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY
+#       BACKUP_GCS_BUCKET, BACKUP_GCS_SA_JSON_B64 (or GCP_SERVICE_ACCOUNT_JSON_B64)
+#       TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    shm_size: 256m
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-stocks}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in Coolify environment variables}
+      POSTGRES_DB: ${POSTGRES_DB:-tokenized_stocks}
+      PGDATA: /var/lib/postgresql/data
+    ports:
+      # Loopback-only bind (zero public DB exposure); access locally via ssh -L 5439:127.0.0.1:5439
+      - "127.0.0.1:5439:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./infra/coolify/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./infra/coolify/postgres/init-extensions.sql:/docker-entrypoint-initdb.d/01-extensions.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-stocks} -d ${POSTGRES_DB:-tokenized_stocks}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    mem_limit: 768m
+    cpus: 1.0
+    networks:
+      postgres_internal:
+      coolify:
+        aliases:
+          - stockchain-postgres
+
+  # Init container: runs vanilla SQLx migrations when MIGRATE_FROM_SUPABASE_URL is set.
+  # No-op (exit 0) on normal deploys; api owns ongoing migrations once cut over.
+  db-migrate:
+    image: ghcr.io/poupou-web3/onchain-stocks/indexer:${INDEXER_IMAGE_TAG:-prod}
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ -z "$${MIGRATE_FROM_SUPABASE_URL:-}" ]; then
+          echo "[db-migrate] MIGRATE_FROM_SUPABASE_URL is unset; skipping initial schema migration."
+          exit 0
+        fi
+        TARGET_URL="$${LOCAL_DATABASE_URL:-postgres://$${POSTGRES_USER:-stocks}:$${POSTGRES_PASSWORD}@postgres:5432/$${POSTGRES_DB:-tokenized_stocks}}"
+        echo "[db-migrate] Running vanilla SQLx migrations against local PostgreSQL 17..."
+        DATABASE_URL="$${TARGET_URL}" SKIP_MIGRATIONS=false DB_MAX_CONNECTIONS=2 ERPC_BASE_URL=none \
+          exec /usr/local/bin/indexer migrate
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-stocks}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in Coolify environment variables}
+      POSTGRES_DB: ${POSTGRES_DB:-tokenized_stocks}
+      LOCAL_DATABASE_URL: ${LOCAL_DATABASE_URL:-}
+      MIGRATE_FROM_SUPABASE_URL: ${MIGRATE_FROM_SUPABASE_URL:-}
+      LOG_FORMAT: json
+      RUST_LOG: info
+    mem_limit: 128m
+    cpus: 0.5
+    networks:
+      - postgres_internal
+
+  # Init container: dumps public table data from Supabase session pooler, restores atomically,
+  # and verifies 100% per-table row-count parity. No-op (exit 0) when MIGRATE_FROM_SUPABASE_URL is unset.
+  supabase-migrator:
+    image: postgres:17-alpine
+    restart: "no"
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+    entrypoint: ["/bin/sh", "/scripts/migrate-from-supabase.sh"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-stocks}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in Coolify environment variables}
+      POSTGRES_DB: ${POSTGRES_DB:-tokenized_stocks}
+      MIGRATE_FROM_SUPABASE_URL: ${MIGRATE_FROM_SUPABASE_URL:-}
+      MIGRATION_RUN_ID: ${MIGRATION_RUN_ID:-}
+      MIGRATION_ALLOW_OVERWRITE: ${MIGRATION_ALLOW_OVERWRITE:-false}
+    volumes:
+      - ./infra/coolify/postgres/migrate-from-supabase.sh:/scripts/migrate-from-supabase.sh:ro
+      - pg_migration_state:/var/lib/migration-state
+    mem_limit: 256m
+    cpus: 0.5
+    networks:
+      - postgres_internal
+
+  # Auto-discovered by Prometheus via docker-socket-proxy labels on the `coolify` network.
+  # Depends on supabase-migrator completion so Coolify fails the deploy if migration/parity fails.
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      supabase-migrator:
+        condition: service_completed_successfully
+    command:
+      - --collector.stat_statements
+    environment:
+      DATA_SOURCE_URI: postgres:5432/${POSTGRES_DB:-tokenized_stocks}?sslmode=disable
+      DATA_SOURCE_USER: ${POSTGRES_USER:-stocks}
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in Coolify environment variables}
+      PG_EXPORTER_AUTO_DISCOVER_DATABASES: "false"
+    labels:
+      prometheus.scrape: "true"
+      prometheus.port: "9187"
+      prometheus.path: "/metrics"
+      prometheus.job: "postgres"
+    mem_limit: 48m
+    cpus: 0.15
+    networks:
+      - postgres_internal
+      - coolify
+
+  postgres-backup:
+    image: prodrigestivill/postgres-backup-local:17-alpine
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-tokenized_stocks}
+      POSTGRES_USER: ${POSTGRES_USER:-stocks}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in Coolify environment variables}
+      SCHEDULE: "@daily"
+      BACKUP_KEEP_DAYS: "7"
+      BACKUP_KEEP_WEEKS: "4"
+      BACKUP_KEEP_MONTHS: "2"
+      HEALTHCHECK_PORT: "8080"
+    volumes:
+      - pg_backups:/backups
+    mem_limit: 96m
+    cpus: 0.25
+    networks:
+      - postgres_internal
+
+  postgres-backup-offsite:
+    image: rclone/rclone:1.69
+    restart: unless-stopped
+    depends_on:
+      postgres-backup:
+        condition: service_started
+    entrypoint: ["/bin/sh", "/scripts/offsite-sync.sh"]
+    environment:
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+      BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      BACKUP_S3_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID:-}
+      BACKUP_S3_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_ACCESS_KEY:-}
+      BACKUP_S3_PROVIDER: ${BACKUP_S3_PROVIDER:-Cloudflare}
+      BACKUP_S3_REGION: ${BACKUP_S3_REGION:-auto}
+      BACKUP_S3_PREFIX: ${BACKUP_S3_PREFIX:-stockchain-postgres}
+      BACKUP_GCS_BUCKET: ${BACKUP_GCS_BUCKET:-}
+      BACKUP_GCS_SA_JSON_B64: ${BACKUP_GCS_SA_JSON_B64:-}
+      BACKUP_GCS_PREFIX: ${BACKUP_GCS_PREFIX:-stockchain-postgres}
+      GCP_SERVICE_ACCOUNT_JSON_B64: ${GCP_SERVICE_ACCOUNT_JSON_B64:-}
+      BACKUP_INITIAL_DELAY_SECS: ${BACKUP_INITIAL_DELAY_SECS:-300}
+      BACKUP_SYNC_INTERVAL_SECS: ${BACKUP_SYNC_INTERVAL_SECS:-21600}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    volumes:
+      - pg_backups:/backups:ro
+      - ./infra/coolify/postgres/offsite-sync.sh:/scripts/offsite-sync.sh:ro
+    mem_limit: 64m
+    cpus: 0.25
+    networks:
+      - postgres_internal
+
+volumes:
+  pg_data:
+  pg_backups:
+  pg_migration_state:
+
+networks:
+  postgres_internal:
+    driver: bridge
+  coolify:
+    external: true

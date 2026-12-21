@@ -94,6 +94,60 @@
         { "expr": "sum by (tier, result) (rate(stockchain_solana_rpc_requests_total[5m]))", "legendFormat": "{{tier}} · {{result}}", "refId": "A" }
       ],
       "fieldConfig": { "defaults": { "unit": "reqps" } }
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "PostgreSQL 17 Up",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 40 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "max(pg_up{job=\"postgres\"})", "refId": "A" }],
+      "fieldConfig": { "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] } } }
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "PostgreSQL DB Size",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 40 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "pg_database_size_bytes{job=\"postgres\",datname=\"tokenized_stocks\"}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "PostgreSQL Buffer Cache Hit Ratio",
+      "gridPos": { "h": 4, "w": 12, "x": 0, "y": 44 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "(pg_stat_database_blks_hit{job=\"postgres\",datname=\"tokenized_stocks\"} / clamp_min(pg_stat_database_blks_hit{job=\"postgres\",datname=\"tokenized_stocks\"} + pg_stat_database_blks_read{job=\"postgres\",datname=\"tokenized_stocks\"}, 1)) * 100",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent", "decimals": 2, "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "yellow", "value": 90 }, { "color": "green", "value": 98 }] } } }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "PostgreSQL Connections by State",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 40 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "sum by (state) (pg_stat_activity_count{job=\"postgres\",datname=\"tokenized_stocks\"})", "legendFormat": "{{state}}", "refId": "A" }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "PostgreSQL Transactions / sec (commit vs rollback)",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 48 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "rate(pg_stat_database_xact_commit{job=\"postgres\",datname=\"tokenized_stocks\"}[5m])", "legendFormat": "commit", "refId": "A" },
+        { "expr": "rate(pg_stat_database_xact_rollback{job=\"postgres\",datname=\"tokenized_stocks\"}[5m])", "legendFormat": "rollback", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops" } }
     }
   ]
 }

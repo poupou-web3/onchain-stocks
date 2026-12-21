@@ -3,7 +3,7 @@
 This runbook deploys the **Stocks 0nchain** backend, scheduled indexer, eRPC proxy, and full observability stack (Prometheus, Loki, Alloy, Node Exporter, cAdvisor, Blackbox, Grafana + Telegram alerts) onto a single **Hetzner CX23** (Ubuntu 24.04 LTS, 2 vCPU / 4 GB RAM / 40 GB NVMe), while keeping:
 
 - **Frontend (`stocks.0nchain.dev`)**: Cloudflare Workers
-- **Database (Phase 1)**: Supabase PostgreSQL
+- **Database (Phase 2 — Self-Hosted):** CX23-tuned PostgreSQL 17 ([`postgres.compose.yml`](./postgres.compose.yml), [`postgresql.conf`](./postgres/postgresql.conf)) with `postgres-exporter`, daily local backups, and optional automated R2/GCS offsite sync *(automated migration from Phase 1 Supabase via `.github/workflows/migrate-supabase-to-hetzner.yml`)*
 - **Usage analytics bucket (Phase 1)**: GCP Pub/Sub → GCS (`scripts/analytics/dashboard.py` unchanged)
 - **Public repo safety**: All secrets, server IPs, private hostnames, and bot tokens live strictly in **Coolify env vars** and **GitHub Secrets/Vars**.
 
@@ -270,3 +270,44 @@ On every push to `infra-erpc` `main`:
 3. CI auto-discovers (or auto-creates on first run) the standalone Coolify **`erpc`** app pointing at `/infra/coolify/erpc.compose.yml`, syncs `ERPC_BUNDLE_B64`, `ALCHEMY_API_KEY`, and any `*_CUSTOM_RPC_URL` via `envs/bulk`, and deploys **`erpc`** with zero `cloudflared` restarts.
 4. `erpc-config` in [`erpc.compose.yml`](./erpc.compose.yml) unpacks `ERPC_BUNDLE_B64` into `/etc/erpc` and `erpc` auto-discovers `/etc/erpc/erpc.ts` (falling back to `render-config.sh` → `erpc.yaml` if empty).
 5. CI also syncs `SOLANA_PAID_RPC_URL` (derived from `ALCHEMY_API_KEY` if unset) to `stockchain-api` and `stockchain-indexer`, leaving the 3 default free Solana endpoints in code as primary.
+
+---
+
+## Phase 2: Migrating from Supabase to Self-Hosted PostgreSQL 17 (Zero-SSH)
+
+[`postgres.compose.yml`](./postgres.compose.yml) deploys a dedicated **PostgreSQL 17** stack tuned specifically for Hetzner CX23 (2 vCPU / 4 GB RAM / 40 GB NVMe) and Stocks 0nchain's workload via [`postgres/postgresql.conf`](./postgres/postgresql.conf):
+
+- **Memory:** `shared_buffers=256MB`, `effective_cache_size=512MB`, `work_mem=8MB`, `maintenance_work_mem=64MB`, `max_connections=50` (`mem_limit: 768m`, `shm_size: 256m`)
+- **NVMe & WAL:** `random_page_cost=1.1`, `effective_io_concurrency=200`, `wal_compression=zstd`, `min_wal_size=128MB`, `max_wal_size=512MB`, `checkpoint_completion_target=0.9`, `synchronous_commit=on`
+- **Autovacuum:** `autovacuum_naptime=30s`, `autovacuum_vacuum_scale_factor=0.05`, `autovacuum_analyze_scale_factor=0.02`, `autovacuum_vacuum_cost_limit=400`
+- **Observability:** `pg_stat_statements` + `postgres-exporter` (`:9187`, auto-scraped by Prometheus) + slow query logging (`>500ms`) into Loki
+- **Backups:** Daily local `.sql.gz` dumps (`7d` / `4w` / `2m` retention) in `pg_backups`, plus periodic `rclone` offsite sync every 6h to **Cloudflare R2 / S3** or **GCS** once credentials are set
+
+### Required & Optional GitHub Secrets
+
+| Secret | Required? | Purpose |
+|---|---|---|
+| `POSTGRES_PASSWORD` | **Yes** | Password for `stocks` user on local PostgreSQL 17 |
+| `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` | Optional | Enables automated offsite backups to Cloudflare R2 / S3 |
+| `BACKUP_GCS_BUCKET`, `BACKUP_GCS_SA_JSON_B64` *(or reuses `GCP_SERVICE_ACCOUNT_JSON_B64`)* | Optional | Alternative offsite backup target on Google Cloud Storage |
+
+### Zero-Manual Migration Steps
+
+1. Merge the changes to `prod` (live traffic stays on Supabase until you trigger `cutover`).
+2. Run GitHub Actions → **Migrate Supabase to Hetzner Postgres** → `mode: dry-run`.
+   - Auto-creates the `postgres` Coolify stack, initializes a vanilla PG 17 schema via `indexer migrate` (no Supabase `extensions.gin_trgm_ops` pitfalls), dumps `public` table data from Supabase session pooler (`:5432`), restores atomically in one transaction, verifies 100% per-table row-count parity, and immediately removes `MIGRATE_FROM_SUPABASE_URL` from Coolify.
+   - Verify the Telegram notification and live PostgreSQL 17 metrics in Grafana (`04 · Indexer, eRPC, DB Pool & Pub/Sub`).
+3. Run **Migrate Supabase to Hetzner Postgres** → `mode: cutover` *(optionally tick `quiesce_api` for strict zero-write isolation during final dump)*.
+   - Stops `stockchain-indexer`, performs final verified import, clears Supabase credentials from `postgres`, switches `stockchain-api` (`SKIP_MIGRATIONS=false`, `DB_MAX_CONNECTIONS=10`, stamps `[db:hetzner]` marker) and `stockchain-indexer` (`SKIP_MIGRATIONS=true`, `DB_MAX_CONNECTIONS=4`), redeploys `monitoring`, and runs full smoke checks.
+   - Future `deploy-prod.yml` runs automatically detect `[db:hetzner]`, skip the external GitHub-runner `migrate` job, and let `stockchain-api` run SQLx migrations at startup before passing `/readyz`.
+   - Routine `deploy-prod.yml` runs never restart `postgres` (use `workflow_dispatch` with `sync_postgres: true` to push `postgresql.conf` or backup env updates).
+4. **Instant rollback (keep Supabase untouched for 48–72h):** Run **Migrate Supabase to Hetzner Postgres** → `mode: rollback` to switch both apps back to `SUPABASE_DATABASE_URL_SESSION` in ~30 seconds.
+5. After 72h clean operation and verified offsite backups, delete `SUPABASE_DATABASE_URL_SESSION` and retire the Supabase project.
+
+### Ad-Hoc Local Access (`psql` / Scripts)
+
+Port 5432 is never exposed publicly. The container binds `127.0.0.1:5439:5432` on the host, so connect via SSH tunnel:
+```bash
+ssh -L 5439:127.0.0.1:5439 deploy@<SERVER_IP>
+psql "postgres://stocks:<POSTGRES_PASSWORD>@127.0.0.1:5439/tokenized_stocks"
+```

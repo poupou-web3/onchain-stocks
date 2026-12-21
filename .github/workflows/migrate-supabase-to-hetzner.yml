@@ -98,7 +98,7 @@ jobs:
           CF_SECRET = os.environ.get("CF_ACCESS_CLIENT_SECRET", "").strip()
           SUPABASE_URL = os.environ.get("SUPABASE_DATABASE_URL_SESSION", "").strip()
           PG_PASSWORD = os.environ.get("POSTGRES_PASSWORD", "").strip()
-          DB_MARKER = "[db:hetzner]"
+          DB_MARKER = "db=hetzner"
 
           for name, val in [
               ("COOLIFY_DOMAIN", COOLIFY_DOMAIN),

@@ -166,7 +166,8 @@ jobs:
                       pass
               if proc.returncode == 0 and proc.stdout.strip():
                   app = json.loads(proc.stdout.decode("utf-8", errors="replace"))
-                  if "[db:hetzner]" in (app.get("description") or ""):
+                  desc = app.get("description") or ""
+                  if "db=hetzner" in desc or "[db:hetzner]" in desc:
                       print("hetzner")
                       raise SystemExit(0)
 

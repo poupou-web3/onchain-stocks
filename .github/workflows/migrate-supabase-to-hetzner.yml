@@ -41,6 +41,9 @@ jobs:
           COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
           COOLIFY_API_UUID: ${{ secrets.COOLIFY_API_UUID }}
           COOLIFY_INDEXER_UUID: ${{ secrets.COOLIFY_INDEXER_UUID }}
+          COOLIFY_POSTGRES_UUID: ${{ secrets.COOLIFY_POSTGRES_UUID }}
+          COOLIFY_SERVER_UUID: ${{ secrets.COOLIFY_SERVER_UUID || vars.COOLIFY_SERVER_UUID }}
+          COOLIFY_PROJECT_UUID: ${{ secrets.COOLIFY_PROJECT_UUID || vars.COOLIFY_PROJECT_UUID }}
           COOLIFY_MONITORING_UUID: ${{ secrets.COOLIFY_MONITORING_UUID }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
@@ -87,6 +90,9 @@ jobs:
           COOLIFY_TOKEN = os.environ.get("COOLIFY_API_TOKEN", "").strip()
           API_UUID = os.environ.get("COOLIFY_API_UUID", "").strip()
           INDEXER_UUID = os.environ.get("COOLIFY_INDEXER_UUID", "").strip()
+          POSTGRES_UUID_HINT = os.environ.get("COOLIFY_POSTGRES_UUID", "").strip()
+          SERVER_UUID_HINT = os.environ.get("COOLIFY_SERVER_UUID", "").strip()
+          PROJECT_UUID_HINT = os.environ.get("COOLIFY_PROJECT_UUID", "").strip()
           MONITORING_UUID = os.environ.get("COOLIFY_MONITORING_UUID", "").strip()
           CF_ID = os.environ.get("CF_ACCESS_CLIENT_ID", "").strip()
           CF_SECRET = os.environ.get("CF_ACCESS_CLIENT_SECRET", "").strip()
@@ -204,39 +210,132 @@ jobs:
 
 
           def ensure_postgres_app() -> str:
-              apps = coolify_api("GET", "/applications") or []
-              existing = next((a for a in apps if a.get("name") == "postgres"), None)
-              if existing:
-                  pg_uuid = existing["uuid"]
-                  print(f"==> Reusing Coolify 'postgres' app ({pg_uuid})", flush=True)
+              if POSTGRES_UUID_HINT:
+                  pg_uuid = POSTGRES_UUID_HINT
+                  print(f"==> Using configured COOLIFY_POSTGRES_UUID ({pg_uuid})", flush=True)
               else:
-                  servers = coolify_api("GET", "/servers") or []
-                  if not servers:
-                      raise RuntimeError("No servers registered in Coolify.")
-                  server = next((s for s in servers if s.get("name") == "localhost"), servers[0])
-                  projects = coolify_api("GET", "/projects") or []
-                  if not projects:
-                      raise RuntimeError("No projects registered in Coolify.")
-                  project = next((p for p in projects if p.get("name") == "Stocks 0nchain"), projects[0])
-                  created = coolify_api(
-                      "POST",
-                      "/applications/public",
-                      {
-                          "project_uuid": project["uuid"],
-                          "server_uuid": server["uuid"],
-                          "environment_name": "production",
-                          "name": "postgres",
-                          "git_repository": f"https://github.com/{REPO}",
-                          "git_branch": "prod",
-                          "build_pack": "dockercompose",
-                          "base_directory": "/",
-                          "docker_compose_location": "/infra/coolify/postgres.compose.yml",
-                          "ports_exposes": "9187",
-                          "instant_deploy": False,
-                      },
+                  apps = coolify_api("GET", "/applications") or []
+                  if isinstance(apps, dict):
+                      apps = apps.get("data", [])
+                  existing = next(
+                      (
+                          a for a in apps
+                          if str(a.get("docker_compose_location") or "").endswith("postgres.compose.yml")
+                          or a.get("name") == "postgres"
+                      ),
+                      None,
                   )
-                  pg_uuid = created["uuid"]
-                  print(f"==> Created Coolify 'postgres' app ({pg_uuid})", flush=True)
+                  if existing:
+                      pg_uuid = existing["uuid"]
+                      print(f"==> Reusing Coolify 'postgres' app ({pg_uuid})", flush=True)
+                  else:
+                      api_app = coolify_api("GET", f"/applications/{API_UUID}", allow_error=True) or {}
+                      candidates = [api_app, *apps]
+
+                      server_uuid = SERVER_UUID_HINT
+                      if not server_uuid:
+                          for cand in candidates:
+                              if not isinstance(cand, dict):
+                                  continue
+                              dest = cand.get("destination") or {}
+                              srv = dest.get("server") if isinstance(dest, dict) else {}
+                              direct_srv = cand.get("server") or {}
+                              server_uuid = (
+                                  (srv.get("uuid") if isinstance(srv, dict) else "")
+                                  or (direct_srv.get("uuid") if isinstance(direct_srv, dict) else "")
+                                  or cand.get("server_uuid")
+                                  or ""
+                              )
+                              if server_uuid:
+                                  break
+                      if not server_uuid:
+                          servers = coolify_api("GET", "/servers", allow_error=True) or []
+                          if isinstance(servers, dict):
+                              servers = servers.get("data", [])
+                          if servers:
+                              server = next((s for s in servers if s.get("name") == "localhost"), servers[0])
+                              server_uuid = server.get("uuid") or ""
+
+                      project_uuid = PROJECT_UUID_HINT
+                      env_name = "production"
+                      target_env_id = api_app.get("environment_id")
+                      if not project_uuid:
+                          for cand in candidates:
+                              if not isinstance(cand, dict):
+                                  continue
+                              env_obj = cand.get("environment") or {}
+                              if isinstance(env_obj, dict):
+                                  proj_obj = env_obj.get("project") or {}
+                                  if isinstance(proj_obj, dict) and proj_obj.get("uuid"):
+                                      project_uuid = proj_obj["uuid"]
+                                      env_name = env_obj.get("name") or env_name
+                                      break
+                              if cand.get("project_uuid"):
+                                  project_uuid = cand["project_uuid"]
+                                  break
+                      if not project_uuid:
+                          projects = coolify_api("GET", "/projects", allow_error=True) or []
+                          if isinstance(projects, dict):
+                              projects = projects.get("data", [])
+                          for p in projects:
+                              p_uuid = p.get("uuid") or ""
+                              if not p_uuid:
+                                  continue
+                              if target_env_id:
+                                  detail = coolify_api("GET", f"/projects/{p_uuid}", allow_error=True) or {}
+                                  for e in detail.get("environments") or []:
+                                      if str(e.get("id")) == str(target_env_id):
+                                          project_uuid = p_uuid
+                                          env_name = e.get("name") or env_name
+                                          break
+                              if project_uuid:
+                                  break
+                          if not project_uuid and projects:
+                              project = next((p for p in projects if p.get("name") == "Stocks 0nchain"), projects[0])
+                              project_uuid = project.get("uuid") or ""
+
+                      if not server_uuid or not project_uuid:
+                          print(
+                              "DIAGNOSTIC: api_app keys=" + str(sorted(api_app.keys()))
+                              + " | destination keys=" + (str(sorted(api_app["destination"].keys())) if isinstance(api_app.get("destination"), dict) else str(type(api_app.get("destination")).__name__))
+                              + " | environment keys=" + (str(sorted(api_app["environment"].keys())) if isinstance(api_app.get("environment"), dict) else str(type(api_app.get("environment")).__name__))
+                              + f" | resolved server_uuid={'set' if server_uuid else 'MISSING'} project_uuid={'set' if project_uuid else 'MISSING'}",
+                              flush=True,
+                          )
+                          raise RuntimeError(
+                              "Unable to determine Coolify server_uuid or project_uuid under scoped COOLIFY_API_TOKEN. "
+                              "Set COOLIFY_SERVER_UUID/COOLIFY_PROJECT_UUID, or create the 'postgres' app in Coolify once "
+                              "(pointing to /infra/coolify/postgres.compose.yml)."
+                          )
+
+                      try:
+                          created = coolify_api(
+                              "POST",
+                              "/applications/public",
+                              {
+                                  "project_uuid": project_uuid,
+                                  "server_uuid": server_uuid,
+                                  "environment_name": env_name,
+                                  "name": "postgres",
+                                  "git_repository": f"https://github.com/{REPO}",
+                                  "git_branch": "prod",
+                                  "build_pack": "dockercompose",
+                                  "base_directory": "/",
+                                  "docker_compose_location": "/infra/coolify/postgres.compose.yml",
+                                  "ports_exposes": "9187",
+                                  "instant_deploy": False,
+                              },
+                          )
+                      except RuntimeError as exc:
+                          if "HTTP 403" in str(exc):
+                              raise RuntimeError(
+                                  "Scoped COOLIFY_API_TOKEN cannot create new apps via POST /applications/public (HTTP 403). "
+                                  "Either grant write/create permission on the project token or create the 'postgres' Compose app once in Coolify "
+                                  "(repo: https://github.com/" + REPO + ", branch: prod, compose: /infra/coolify/postgres.compose.yml, Preserve Repository: ON)."
+                              ) from exc
+                          raise
+                      pg_uuid = created["uuid"]
+                      print(f"==> Created Coolify 'postgres' app ({pg_uuid}, env={env_name})", flush=True)
               coolify_api(
                   "PATCH",
                   f"/applications/{pg_uuid}",

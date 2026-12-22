@@ -230,14 +230,14 @@ export const getTradePickerIndex = createServerFn({ method: 'GET' }).handler(asy
 export const marketQuery = queryOptions({
   queryKey: ['market-index'],
   queryFn: () => getMarketIndex(),
-  staleTime: 60_000,
+  staleTime: 5 * 60_000,
 })
 
 /** Lightweight stock picker index for /trade (~90% smaller SSR payload than marketQuery). */
 export const tradePickerQuery = queryOptions({
   queryKey: ['trade-picker'],
   queryFn: () => getTradePickerIndex(),
-  staleTime: 60_000,
+  staleTime: 5 * 60_000,
 })
 
 /** Returns true if a search string looks like an EVM 0x address or Solana mint address. */

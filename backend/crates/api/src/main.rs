@@ -149,14 +149,18 @@ async fn cache_control_middleware(req: Request<Body>, next: Next) -> Response {
             || path == "/openapi.json"
             || path.starts_with("/.well-known/")
         {
-            "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
-        } else if path.starts_with("/api/v1/chains")
-            || path.starts_with("/api/v1/stocks")
-            || path == "/api/v1/compare"
+            "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400"
+        } else if path == "/api/v1/chains"
             || path == "/api/v1/issuers"
             || path == "/api/v1/sitemap-data"
+            || (path.starts_with("/api/v1/stocks/") && path.ends_with("/history"))
         {
-            "public, max-age=30, s-maxage=60, stale-while-revalidate=300"
+            "public, max-age=300, s-maxage=1800, stale-while-revalidate=3600"
+        } else if path.starts_with("/api/v1/chains/")
+            || path.starts_with("/api/v1/stocks")
+            || path == "/api/v1/compare"
+        {
+            "public, max-age=120, s-maxage=600, stale-while-revalidate=900"
         } else {
             "no-store"
         }

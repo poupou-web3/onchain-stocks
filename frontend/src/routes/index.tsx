@@ -196,7 +196,7 @@ function ExplorerPage() {
     queryKey: ['explorer-addr-search', needle],
     queryFn: () => fetchStocks({ q: needle, limit: 20 }),
     enabled: isAddressNeedle,
-    staleTime: 60_000,
+    staleTime: 2 * 60_000,
   })
   const addressTickers = useMemo(
     () => (addressMatches ? new Set(addressMatches.items.map((i) => i.ticker)) : null),

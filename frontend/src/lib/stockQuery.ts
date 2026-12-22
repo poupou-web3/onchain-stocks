@@ -6,12 +6,12 @@ export const stockDetailQuery = (ticker: string) =>
   queryOptions({
     queryKey: ['stock-detail', ticker.toUpperCase()],
     queryFn: () => fetchStockDetail(ticker),
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   })
 
 /** Every issuer's published terms. Small, so pages load it whole. */
 export const issuersQuery = queryOptions({
   queryKey: ['issuers'],
   queryFn: () => fetchIssuers(),
-  staleTime: 10 * 60_000,
+  staleTime: 30 * 60_000,
 })

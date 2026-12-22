@@ -96,7 +96,7 @@ function TradePage() {
     queryKey: ['trade-addr-search', trimmedQ],
     queryFn: () => fetchStocks({ q: trimmedQ, limit: 15 }),
     enabled: isAddressSearch,
-    staleTime: 60_000,
+    staleTime: 2 * 60_000,
   })
   const addressTickers = useMemo(
     () => (addressHits ? new Set(addressHits.items.map((i) => i.ticker)) : undefined),

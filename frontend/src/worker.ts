@@ -430,6 +430,21 @@ function withResponseHeader(response: Response, name: string, value: string): Re
   })
 }
 
+function getSsrCacheControl(pathname: string): string {
+  if (pathname === '/methodology') {
+    return 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800'
+  }
+  if (
+    pathname === '/chains' ||
+    pathname === '/issuers' ||
+    pathname.startsWith('/issuers/') ||
+    pathname.startsWith('/guides/')
+  ) {
+    return 'public, max-age=300, s-maxage=900, stale-while-revalidate=3600'
+  }
+  return 'public, max-age=120, s-maxage=300, stale-while-revalidate=900'
+}
+
 export default {
   async fetch(request: Request, env: WorkerEnv, ctx?: WorkerExecutionContext): Promise<Response> {
     syncProcessEnv(env)
@@ -467,7 +482,7 @@ export default {
 
     if (edgeCache && cacheKey && isCacheableHtmlResponse(response)) {
       const headers = new Headers(response.headers)
-      headers.set('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300')
+      headers.set('Cache-Control', getSsrCacheControl(pathname))
       headers.set('x-ssr-cache', 'MISS')
       const out = new Response(response.body, {
         status: response.status,

@@ -217,7 +217,7 @@ function StockPage() {
     queryKey: ['stock-history', ticker],
     queryFn: () => fetchStockHistory(ticker),
     enabled: typeof window !== 'undefined',
-    staleTime: 5 * 60_000,
+    staleTime: 30 * 60_000,
   })
   const series = useMemo(() => buildPriceSeries(history.data ?? []), [history.data])
   const chartPoints = useMemo(() => pointsInRange(series, range), [series, range])

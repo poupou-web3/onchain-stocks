@@ -105,5 +105,5 @@ export const chainProfileQuery = (slug: string) =>
   queryOptions({
     queryKey: ['chain-profile', slug],
     queryFn: () => getChainProfile({ data: slug }),
-    staleTime: 5 * 60_000,
+    staleTime: 10 * 60_000,
   })

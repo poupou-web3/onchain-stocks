@@ -16,9 +16,9 @@ const MAX_CACHE_ENTRY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CAPTURE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_KEY_LEN: usize = 512;
 
-const DEFAULT_MARKET_TTL_SECS: u64 = 120;
-const DEFAULT_CATALOG_TTL_SECS: u64 = 300;
-const DEFAULT_SEARCH_TTL_SECS: u64 = 30;
+const DEFAULT_MARKET_TTL_SECS: u64 = 600;
+const DEFAULT_CATALOG_TTL_SECS: u64 = 1800;
+const DEFAULT_SEARCH_TTL_SECS: u64 = 300;
 const MAX_CACHED_STOCKS_LIMIT: usize = 100;
 
 #[derive(Clone)]
@@ -142,7 +142,6 @@ pub(crate) fn route_ttl(
 ) -> Option<Duration> {
     let default_ttl = match matched_path {
         "/api/v1/chains"
-        | "/api/v1/chains/{slug}"
         | "/api/v1/issuers"
         | "/api/v1/sitemap-data"
         | "/api/v1/stocks/{ticker}/history" => Duration::from_secs(DEFAULT_CATALOG_TTL_SECS),
@@ -163,9 +162,10 @@ pub(crate) fn route_ttl(
             }
             Duration::from_secs(DEFAULT_MARKET_TTL_SECS)
         }
-        "/api/v1/stocks/{ticker}" | "/api/v1/stocks/{ticker}/decision" | "/api/v1/compare" => {
-            Duration::from_secs(DEFAULT_MARKET_TTL_SECS)
-        }
+        "/api/v1/chains/{slug}"
+        | "/api/v1/stocks/{ticker}"
+        | "/api/v1/stocks/{ticker}/decision"
+        | "/api/v1/compare" => Duration::from_secs(DEFAULT_MARKET_TTL_SECS),
         _ => return None,
     };
 
@@ -391,23 +391,27 @@ mod tests {
     fn selects_expected_per_route_ttls_and_bypasses() {
         assert_eq!(
             route_ttl("/api/v1/chains", None, None),
-            Some(Duration::from_secs(300))
+            Some(Duration::from_secs(1800))
+        );
+        assert_eq!(
+            route_ttl("/api/v1/chains/{slug}", None, None),
+            Some(Duration::from_secs(600))
         );
         assert_eq!(
             route_ttl("/api/v1/issuers", None, None),
-            Some(Duration::from_secs(300))
+            Some(Duration::from_secs(1800))
         );
         assert_eq!(
             route_ttl("/api/v1/stocks/{ticker}/history", None, None),
-            Some(Duration::from_secs(300))
+            Some(Duration::from_secs(1800))
         );
         assert_eq!(
             route_ttl("/api/v1/stocks", Some("page=1&limit=60"), None),
-            Some(Duration::from_secs(120))
+            Some(Duration::from_secs(600))
         );
         assert_eq!(
             route_ttl("/api/v1/stocks", Some("q=nvda&limit=20"), None),
-            Some(Duration::from_secs(30))
+            Some(Duration::from_secs(300))
         );
         assert_eq!(
             route_ttl("/api/v1/stocks", Some("limit=200"), None),
@@ -415,11 +419,11 @@ mod tests {
         );
         assert_eq!(
             route_ttl("/api/v1/stocks/{ticker}", None, None),
-            Some(Duration::from_secs(120))
+            Some(Duration::from_secs(600))
         );
         assert_eq!(
             route_ttl("/api/v1/compare", Some("tickers=AAPL,NVDA"), None),
-            Some(Duration::from_secs(120))
+            Some(Duration::from_secs(600))
         );
 
         // Bypasses

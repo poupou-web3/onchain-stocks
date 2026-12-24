@@ -1,8 +1,8 @@
 //! Flags snapshots recorded before pool prices were checked, so charts can leave them out.
 //!
 //! Snapshots do not say which pools they were built from, so a bad one can only be recognised by
-//! its shape: TVL or price leaves its recent level and then comes back to it. A lasting change of
-//! level is kept.
+//! its shape: TVL or price leaves its recent level and then comes back to it, or passes it. A lasting
+//! change of level is kept.
 
 use anyhow::Result;
 use chrono::{DateTime, TimeDelta, Utc};
@@ -43,6 +43,12 @@ fn median(values: &[f64]) -> f64 {
     if sorted.len() % 2 == 1 { sorted[mid] } else { (sorted[mid - 1] + sorted[mid]) / 2.0 }
 }
 
+/// Whether `value` undoes a move away from `baseline`. Ending up on the other side counts too: once
+/// fake liquidity is gone, the true level can be below what was normal before the spike.
+fn undoes(value: f64, baseline: f64, moved_up: bool) -> bool {
+    if moved_up { value > 0.0 && value <= baseline * SETTLE } else { value * SETTLE >= baseline }
+}
+
 /// Marks runs that leave the recent level by more than `jump` and soon return to it.
 fn excursions(series: &[(DateTime<Utc>, f64)], jump: f64, min_baseline: f64) -> Vec<bool> {
     let mut flags = vec![false; series.len()];
@@ -60,7 +66,7 @@ fn excursions(series: &[(DateTime<Utc>, f64)], jump: f64, min_baseline: f64) -> 
                 let back = series[i + 1..]
                     .iter()
                     .take_while(|(t, _)| *t <= deadline)
-                    .position(|(_, v)| within(*v, baseline, SETTLE));
+                    .position(|(_, v)| undoes(*v, baseline, value > baseline));
                 if let Some(offset) = back {
                     let end = i + 1 + offset;
                     flags[i..end].fill(true);
@@ -98,12 +104,21 @@ pub struct RepairReport {
 }
 
 /// Finds suspect snapshots and, when `apply` is set, flags them. Nothing is deleted.
-pub async fn repair_history(pool: &PgPool, apply: bool) -> Result<RepairReport> {
-    let cutoff: DateTime<Utc> =
-        sqlx::query_scalar("SELECT installed_on FROM _sqlx_migrations WHERE version = $1")
-            .bind(VALIDATED_SINCE_MIGRATION)
-            .fetch_one(pool)
-            .await?;
+/// Only snapshots older than `until` are considered, by default those from before validation.
+pub async fn repair_history(
+    pool: &PgPool,
+    apply: bool,
+    until: Option<DateTime<Utc>>,
+) -> Result<RepairReport> {
+    let cutoff = match until {
+        Some(until) => until,
+        None => {
+            sqlx::query_scalar("SELECT installed_on FROM _sqlx_migrations WHERE version = $1")
+                .bind(VALIDATED_SINCE_MIGRATION)
+                .fetch_one(pool)
+                .await?
+        }
+    };
     let deployments: Vec<(i64, String, String)> = sqlx::query_as(
         "SELECT td.id, td.token_symbol, td.chain_id FROM token_deployments td
          WHERE EXISTS (
@@ -201,6 +216,15 @@ mod tests {
         values.extend([(0.0, 0.0); 12]);
         values.push((30_179.0, 128.0));
         assert_eq!(flagged(&values), (4..16).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn flags_a_spike_that_ends_below_the_old_level() {
+        // MRNAB on BSC, 2026-12-24: virtual launchpad reserves, then only real liquidity.
+        let mut values = vec![(211_000.0, 252.0); 6];
+        values.extend([(678_443.0, 250.0), (2_187_176.0, 250.0)]);
+        values.extend([(107_000.0, 250.0); 3]);
+        assert_eq!(flagged(&values), vec![6, 7]);
     }
 
     #[test]

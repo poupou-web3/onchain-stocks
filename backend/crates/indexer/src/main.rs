@@ -48,6 +48,9 @@ enum Command {
         /// Flag the snapshots. The default prints what would be flagged. Nothing is deleted.
         #[arg(long)]
         apply: bool,
+        /// Check snapshots up to this time (RFC 3339) instead of only those from before validation.
+        #[arg(long)]
+        until: Option<chrono::DateTime<chrono::Utc>>,
     },
     /// Preview or explicitly apply a retention window to stored snapshots
     PruneHistory {
@@ -163,8 +166,8 @@ async fn main() -> Result<()> {
         Command::SyncLogos => {
             orch.sync_logos().await?;
         }
-        Command::RepairHistory { apply } => {
-            let report = indexer::history_repair::repair_history(&pool, apply).await?;
+        Command::RepairHistory { apply, until } => {
+            let report = indexer::history_repair::repair_history(&pool, apply, until).await?;
             println!(
                 "{} {} of {} snapshots recorded before {}",
                 if apply { "Flagged" } else { "Would flag" },

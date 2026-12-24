@@ -31,6 +31,9 @@ loki.source.docker "containers" {
 	labels        = {source = "docker", host = "hetzner-cx23-prod"}
 	forward_to    = [loki.process.parse_json.receiver]
 	relabel_rules = discovery.relabel.container_logs.rules
+
+	// Also the timeout of each log stream: the 60s default cut and reopened every one each minute.
+	refresh_interval = "30m"
 }
 
 loki.process "parse_json" {

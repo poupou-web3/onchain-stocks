@@ -36,6 +36,9 @@ scrape_configs:
     docker_sd_configs:
       - host: http://docker-socket-proxy:2375
         refresh_interval: 15s
+        # postgres-exporter is on several networks; by default only the first one is discovered and
+        # the `coolify` filter below then drops it.
+        match_first_network: false
     relabel_configs:
       - source_labels: [__meta_docker_container_label_prometheus_scrape]
         regex: "true"

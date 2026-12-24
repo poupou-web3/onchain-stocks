@@ -131,7 +131,7 @@ services:
       - monitoring
 
   alloy:
-    image: grafana/alloy:v1.7.5
+    image: grafana/alloy:v1.11.3
     restart: unless-stopped
     depends_on:
       - docker-socket-proxy

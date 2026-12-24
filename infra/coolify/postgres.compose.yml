@@ -119,7 +119,8 @@ services:
     command:
       - --collector.stat_statements
     environment:
-      DATA_SOURCE_URI: postgres:5432/${POSTGRES_DB:-tokenized_stocks}?sslmode=disable
+      # Not `postgres`: Coolify's own database answers to that name on the `coolify` network too.
+      DATA_SOURCE_URI: stockchain-postgres:5432/${POSTGRES_DB:-tokenized_stocks}?sslmode=disable
       DATA_SOURCE_USER: ${POSTGRES_USER:-stocks}
       DATA_SOURCE_PASS: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in Coolify environment variables}
       PG_EXPORTER_AUTO_DISCOVER_DATABASES: "false"

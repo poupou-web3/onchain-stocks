@@ -8,6 +8,8 @@
 //!    doubles the TVL (NVDAB at $11,040 instead of $143).
 //! 2. Anyone can pair billions of a worthless token with a dust amount of a real stock token. The
 //!    worthless side is valued at its own made-up price ($500M of "NVDA liquidity").
+//! 3. flap.sh bonding curves report virtual reserves, so a launch nobody ever bought still shows
+//!    over $12k of liquidity.
 //!
 //! Prices are therefore checked against independent evidence about the same token, and a token we
 //! know nothing about never counts for more than the known asset it is paired with.
@@ -28,9 +30,17 @@ const FEED_SPREAD: f64 = 1.25;
 const MIN_CONSENSUS_POOLS: usize = 3;
 const MIN_CONSENSUS_TVL_USD: f64 = 1_000.0;
 const UNKNOWN_SIDE_SLACK: f64 = 1.05;
+/// A price history further than this from the share price is broken, not an unsynced split.
+const MAX_SPLIT_FACTOR: f64 = 25.0;
+/// Proprietary AMM that DEX Screener prices from its inventory when it has no recent trade.
+const INVENTORY_PRICED_DEX: &str = "metric";
+const VIRTUAL_RESERVE_DEX: &str = "flapsh";
+/// Virtual token reserve of an untouched flap.sh curve: 1B supply plus a 107,036,752 offset.
+const FLAPSH_INITIAL_TOKENS: f64 = 1_107_036_752.0;
 
 pub(crate) const NOTE_PRICE_REJECTED: &str = "price_rejected";
 pub(crate) const NOTE_UNKNOWN_SIDE_CAPPED: &str = "unknown_side_capped";
+pub(crate) const NOTE_VIRTUAL_RESERVES: &str = "virtual_reserves";
 
 /// Widely traded non-stablecoin assets (plus stablecoins outside the canonical list) whose USD
 /// price can be trusted. Matched by address because symbols are trivial to spoof.
@@ -161,9 +171,14 @@ fn build_references(rows: &[ReferenceRow]) -> HashMap<i64, TokenReference> {
     rows.iter()
         .map(|row| {
             let share = shares.get(&row.underlying_id).copied();
+            let share_adjusted = share.map(|s| s * row.multiplier);
+            // A token that was mispriced for days has a mispriced median too.
+            let history = row
+                .history
+                .filter(|h| share_adjusted.is_none_or(|s| within(*h, s, MAX_SPLIT_FACTOR)));
             let reference = TokenReference {
-                history: row.history,
-                share_adjusted: share.map(|s| s * row.multiplier),
+                history,
+                share_adjusted,
                 share_raw: share,
             };
             (row.deployment_id, reference)
@@ -253,16 +268,24 @@ impl TokenEvidence<'_> {
         self.references.iter().find_map(|r| r.history)
     }
 
+    fn share_adjusted(&self) -> Option<f64> {
+        self.references.iter().find_map(|r| r.share_adjusted)
+    }
+
     fn best(&self) -> Option<f64> {
-        self.pools
-            .or_else(|| self.history())
-            .or_else(|| self.references.iter().find_map(|r| r.share_adjusted))
+        self.pools.or_else(|| self.history()).or_else(|| self.share_adjusted())
     }
 
     fn judge(&self, price: f64, is_ratio_price: bool, counterparty_is_known: bool) -> Verdict {
         if is_ratio_price {
+            let agrees = |reference: f64| within(price, reference, MAX_RATIO_PRICE_DEVIATION);
+            // The 7-day median lags behind a moving stock, so the live share price counts as well.
+            let believable = match self.pools {
+                Some(pools) => agrees(pools),
+                None => [self.history(), self.share_adjusted()].into_iter().flatten().any(agrees),
+            };
             return match self.best() {
-                Some(best) if within(price, best, MAX_RATIO_PRICE_DEVIATION) => Verdict::Believed,
+                _ if believable => Verdict::Believed,
                 Some(best) => Verdict::Replace(best),
                 None => Verdict::Unpriced,
             };
@@ -317,13 +340,9 @@ fn pair_numbers(pair: &DexPair) -> Option<PairNumbers> {
     let native = parse_positive(&pair.price_native)?;
     let base_reserve = reserve(pair.liquidity.as_ref().and_then(|l| l.base));
     let quote_reserve = reserve(pair.liquidity.as_ref().and_then(|l| l.quote));
-    // Constant-product pools trade at their reserve ratio by design. Elsewhere an exact match
-    // means the aggregator had no trade to price from.
-    let is_constant_product = pair.dex_id != "metric"
-        && !pair.labels.iter().flatten().any(|label| {
-            matches!(label.to_ascii_lowercase().as_str(), "v3" | "v4" | "clmm" | "dlmm" | "wp")
-        });
-    let is_ratio_price = !is_constant_product
+    // Constant-product and full-range pools trade at their reserve ratio by design, so a match only
+    // means "made up" on a DEX whose reserves do not set the price.
+    let is_ratio_price = pair.dex_id.eq_ignore_ascii_case(INVENTORY_PRICED_DEX)
         && base_reserve.zip(quote_reserve).is_some_and(|(base, quote)| {
             base > 0.0 && (quote / base / native - 1.0).abs() <= RATIO_PRICE_TOLERANCE
         });
@@ -334,6 +353,14 @@ fn pair_numbers(pair: &DexPair) -> Option<PairNumbers> {
         quote_reserve,
         is_ratio_price,
     })
+}
+
+/// USD value actually deposited in a flap.sh curve. The curve is `x * y = k` over virtual reserves,
+/// so what buyers paid in is today's virtual quote reserve minus the one the curve started with.
+fn bonding_curve_deposits(numbers: &PairNumbers, quote_price: f64) -> Option<f64> {
+    let (tokens, quote) = (numbers.base_reserve?, numbers.quote_reserve?);
+    let deposited = quote * (1.0 - tokens / FLAPSH_INITIAL_TOKENS).max(0.0);
+    Some(deposited * quote_price)
 }
 
 impl<'a> PoolAppraiser<'a> {
@@ -431,6 +458,15 @@ impl<'a> PoolAppraiser<'a> {
         let quote_price = token_value(&quote_side, &base_side, numbers.quote_price);
         let price_usd = (!price_rejected).then_some(numbers.base_price);
         let price_note = price_rejected.then_some(NOTE_PRICE_REJECTED);
+
+        if reported.is_some() && pair.dex_id.eq_ignore_ascii_case(VIRTUAL_RESERVE_DEX) {
+            return PoolValuation {
+                // The unsold tokens of the launch itself are not liquidity.
+                tvl_usd: bonding_curve_deposits(&numbers, quote_price).or(Some(0.0)),
+                price_usd,
+                note: Some(NOTE_VIRTUAL_RESERVES),
+            };
+        }
 
         let (Some(_), Some(base_reserve), Some(quote_reserve)) =
             (reported, numbers.base_reserve, numbers.quote_reserve)
@@ -586,6 +622,57 @@ mod tests {
         pool.liquidity = None;
         let value = appraise(nvda(), &[], STOCK, USDT, &pool);
         assert_eq!((value.tvl_usd, value.price_usd), (None, Some(142.0)));
+    }
+
+    #[test]
+    fn bonding_curves_count_deposits_instead_of_virtual_reserves() {
+        let mrna = || reference(Some(250.0), Some(250.63), Some(250.63));
+        // Real flap.sh launches paired with MRNAB: one never bought, one with a few buyers.
+        let untouched = pair("flapsh", None, 2.202e-8, 5.586e-6, 1_107_036_751.0, 24.385, 12_370.0);
+        let value = appraise(mrna(), &[], JUNK, STOCK, &untouched);
+        assert_eq!(value.note, Some(NOTE_VIRTUAL_RESERVES));
+        assert!(value.tvl_usd.unwrap() < 0.01);
+        let bought = pair("flapsh", None, 3.632e-8, 9.214e-6, 862_025_759.0, 31.3159, 15_886.0);
+        let tvl = appraise(mrna(), &[], JUNK, STOCK, &bought).tvl_usd.unwrap();
+        assert!((tvl - (31.3159 - 24.385) * 253.7).abs() < 5.0, "{tvl}");
+    }
+
+    #[test]
+    fn full_range_pools_may_trade_at_their_reserve_ratio() {
+        // Real KUAISHOUB/U pool on PancakeSwap v3; the stock moved away from its 7-day median.
+        let pool = pair("pancakeswap", Some("v3"), 3.001082, 3.0036, 16_050.0, 48_232.0, 96_480.0);
+        let value = appraise(reference(Some(3.17), Some(3.0), Some(3.0)), &[], STOCK, USDT, &pool);
+        assert_eq!((value.price_usd, value.tvl_usd, value.note), (Some(3.0036), Some(96_480.0), None));
+        // On Metric the live share price can vouch for it as well.
+        let metric = pair("metric", None, 3.005109, 3.0051, 16_050.0, 48_232.0, 96_480.0);
+        let value = appraise(reference(Some(3.17), Some(3.0), Some(3.0)), &[], STOCK, USDT, &metric);
+        assert_eq!(value.price_usd, Some(3.0051));
+    }
+
+    #[test]
+    fn a_broken_price_history_is_not_a_reference() {
+        let row = |id, multiplier, feed, history| ReferenceRow {
+            deployment_id: id,
+            underlying_id: 7,
+            multiplier,
+            feed_share_price: feed,
+            history,
+            last_spot: None,
+        };
+        // SMHB: a dust pool had set its price to about $31,567 for days.
+        let refs = build_references(&[
+            row(1, 1.0, Some(454.77), Some(31_567.0)),
+            row(2, 1.0, None, Some(453.56)),
+        ]);
+        assert_eq!(refs[&1].history, None);
+        let pool = pair("uniswap", Some("v4"), 255.2901, 255.29, 0.9682, 246.9958, 494.18);
+        assert_eq!(appraise(refs[&1].clone(), &[], STOCK, USDT, &pool).tvl_usd, Some(494.18));
+        // An 8:1 split whose multiplier is not synced yet keeps its own history.
+        let refs = build_references(&[
+            row(1, 1.0, None, Some(716.0)),
+            row(2, 1.0, Some(89.7), Some(89.5)),
+        ]);
+        assert_eq!(refs[&1].history, Some(716.0));
     }
 
     #[test]

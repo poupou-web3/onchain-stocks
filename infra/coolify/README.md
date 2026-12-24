@@ -164,7 +164,7 @@ OUTPUT_ENV_FILE=/tmp/stockchain-coolify.env \
 ```
 Pass optional app env vars (e.g. `TUNNEL_TOKEN`, `GRAFANA_ADMIN_PASSWORD`, `DATABASE_URL`, `ORIGIN_API_HOSTNAME`, `ORIGIN_SHARED_SECRET`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) to populate everything in one shot — and set `DEPLOY_NOW=true` to trigger all 4 deployments in order.
 
-For ongoing CI/CD, `.github/workflows/deploy-prod.yml` automatically syncs `stockchain-api` and `stockchain-indexer` env vars, domains, ports, and memory limits on every deploy (and optionally syncs `platform` + `monitoring` when dispatched with `sync_infra=true`).
+For ongoing CI/CD, `.github/workflows/deploy-prod.yml` automatically syncs `stockchain-api` and `stockchain-indexer` env vars, domains, ports, and memory limits on every deploy (and `platform` when dispatched with `sync_infra=true`). It also redeploys `monitoring` whenever `infra/monitoring` differs from the commit that stack is running; no extra secrets are needed, and `sync_infra=true` forces it.
 
 ### Manual Reference (if not using `bootstrap-coolify.sh`)
 

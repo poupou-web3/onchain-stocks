@@ -246,13 +246,9 @@ jobs:
           BACKUP_GCS_SA_JSON_B64: ${{ secrets.BACKUP_GCS_SA_JSON_B64 }}
           BACKUP_GCS_PREFIX: ${{ vars.BACKUP_GCS_PREFIX }}
           COOLIFY_PLATFORM_UUID: ${{ secrets.COOLIFY_PLATFORM_UUID }}
-          COOLIFY_MONITORING_UUID: ${{ secrets.COOLIFY_MONITORING_UUID }}
           TUNNEL_TOKEN: ${{ secrets.TUNNEL_TOKEN }}
           ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
           DRPC_API_KEY: ${{ secrets.DRPC_API_KEY }}
-          GRAFANA_DOMAIN: ${{ vars.GRAFANA_DOMAIN || 'ops-grafana.0nchain.dev' }}
-          GRAFANA_ADMIN_USER: ${{ vars.GRAFANA_ADMIN_USER || 'admin' }}
-          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           LOG_LEVEL: ${{ vars.RUST_LOG_LEVEL || 'info' }}
@@ -495,33 +491,7 @@ jobs:
               )"
               deploy_and_wait "platform" "${COOLIFY_PLATFORM_UUID}" "${PLATFORM_ENVS_JSON}" '{"is_preserve_repository_enabled":true}'
             else
-              echo "Skipping platform sync (COOLIFY_PLATFORM_UUID or TUNNEL_TOKEN not set)"
-            fi
-
-            if [ -n "${COOLIFY_MONITORING_UUID:-}" ] && [ -n "${GRAFANA_ADMIN_PASSWORD:-}" ]; then
-              echo "::add-mask::${COOLIFY_MONITORING_UUID}"
-              MONITORING_ENVS_JSON="$(python3 - <<'PY'
-          import json, os
-
-          def env_entry(k, v):
-              return {"key": k, "value": v, "is_literal": True, "is_multiline": False, "is_preview": False}
-
-          items = [
-              ("GRAFANA_DOMAIN", os.environ.get("GRAFANA_DOMAIN") or "ops-grafana.0nchain.dev"),
-              ("GRAFANA_ADMIN_USER", os.environ.get("GRAFANA_ADMIN_USER") or "admin"),
-              ("GRAFANA_ADMIN_PASSWORD", os.environ["GRAFANA_ADMIN_PASSWORD"]),
-              ("SITE_URL", os.environ["SITE_URL"]),
-          ]
-          for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
-              val = os.environ.get(k, "").strip()
-              if val:
-                  items.append((k, val))
-          print(json.dumps({"data": [env_entry(k, v) for k, v in items]}))
-          PY
-              )"
-              deploy_and_wait "monitoring" "${COOLIFY_MONITORING_UUID}" "${MONITORING_ENVS_JSON}" '{"is_preserve_repository_enabled":true}'
-            else
-              echo "Skipping monitoring sync (COOLIFY_MONITORING_UUID or GRAFANA_ADMIN_PASSWORD not set)"
+              echo "::warning::Skipping platform sync (COOLIFY_PLATFORM_UUID or TUNNEL_TOKEN not set)"
             fi
           fi
 
@@ -562,6 +532,30 @@ jobs:
               echo "Skipping postgres sync (no Coolify app named 'postgres' found; run migrate-supabase-to-hetzner.yml first)"
             fi
           fi
+
+  # Separate job so that a monitoring problem never blocks the site itself.
+  deploy-monitoring:
+    needs: deploy-hetzner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Redeploy the monitoring stack if its config changed
+        env:
+          COOLIFY_DOMAIN: ${{ secrets.COOLIFY_DOMAIN }}
+          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_infra }}
+          GRAFANA_DOMAIN: ${{ vars.GRAFANA_DOMAIN || 'ops-grafana.0nchain.dev' }}
+          GRAFANA_ADMIN_USER: ${{ vars.GRAFANA_ADMIN_USER || 'admin' }}
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: infra/coolify/deploy-monitoring.sh
 
   deploy-worker:
     needs: deploy-hetzner
@@ -648,7 +642,7 @@ jobs:
           fi
 
   notify:
-    needs: [verify, build, migrate, deploy-hetzner, deploy-worker, smoke-test]
+    needs: [verify, build, migrate, deploy-hetzner, deploy-monitoring, deploy-worker, smoke-test]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -662,6 +656,7 @@ jobs:
           HETZNER_RES: ${{ needs.deploy-hetzner.result }}
           WORKER_RES: ${{ needs.deploy-worker.result }}
           SMOKE_RES: ${{ needs.smoke-test.result }}
+          MONITORING_RES: ${{ needs.deploy-monitoring.result }}
           SHA: ${{ github.sha }}
           ACTOR: ${{ github.actor }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -672,14 +667,16 @@ jobs:
             exit 0
           fi
 
-          if [ "${SMOKE_RES}" = "success" ]; then
+          if [ "${SMOKE_RES}" = "success" ] && [ "${MONITORING_RES}" = "failure" ]; then
+            HEADER="<b>DEPLOY SUCCEEDED, MONITORING UPDATE FAILED</b>"
+          elif [ "${SMOKE_RES}" = "success" ]; then
             HEADER="<b>DEPLOY SUCCEEDED</b>"
           else
             HEADER="<b>DEPLOY FAILED</b>"
           fi
           SHORT_SHA="${SHA:0:7}"
-          TEXT="$(printf '%s\nCommit: <code>%s</code> by %s\nverify: %s | build: %s | migrate: %s\nhetzner: %s | worker: %s | smoke: %s\n<a href="%s">View workflow run</a>' \
-            "${HEADER}" "${SHORT_SHA}" "${ACTOR}" "${VERIFY_RES}" "${BUILD_RES}" "${MIGRATE_RES}" "${HETZNER_RES}" "${WORKER_RES}" "${SMOKE_RES}" "${RUN_URL}")"
+          TEXT="$(printf '%s\nCommit: <code>%s</code> by %s\nverify: %s | build: %s | migrate: %s\nhetzner: %s | worker: %s | smoke: %s | monitoring: %s\n<a href="%s">View workflow run</a>' \
+            "${HEADER}" "${SHORT_SHA}" "${ACTOR}" "${VERIFY_RES}" "${BUILD_RES}" "${MIGRATE_RES}" "${HETZNER_RES}" "${WORKER_RES}" "${SMOKE_RES}" "${MONITORING_RES}" "${RUN_URL}")"
 
           curl --silent --show-error --max-time 10 \
             -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \

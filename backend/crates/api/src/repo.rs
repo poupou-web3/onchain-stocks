@@ -447,6 +447,7 @@ pub async fn fetch_snapshots_for_deployments(
                 spot_price_usd, nav_price_usd, raw_total_supply, ui_multiplier
             FROM market_snapshots
             WHERE deployment_id = ANY($1) AND captured_at >= NOW() - INTERVAL '30 days'
+              AND NOT is_suspect
             ORDER BY deployment_id, date_trunc('hour', captured_at, 'UTC'), captured_at DESC, id DESC
         )
         SELECT ms.*, td.chain_id, td.issuer_id, td.token_symbol
@@ -1030,6 +1031,7 @@ pub async fn fetch_deployment_reference_price(
             td.nav_price_usd,
             td.token_bid_usd,
             td.token_ask_usd,
+            (td.underlying_bid_usd + td.underlying_ask_usd) / 2 * td.ui_multiplier AS share_based_price,
             td.largest_stable_price_usd,
             td.largest_pool_price_usd
         FROM token_deployments td
@@ -1049,6 +1051,7 @@ pub async fn fetch_deployment_reference_price(
     let bid: Option<f64> = r.get("token_bid_usd");
     let ask: Option<f64> = r.get("token_ask_usd");
     let nav: Option<f64> = r.get("nav_price_usd");
+    let share_based: Option<f64> = r.get("share_based_price");
     let stable_spot: Option<f64> = r.get("largest_stable_price_usd");
     let pool_spot: Option<f64> = r.get("largest_pool_price_usd");
 
@@ -1056,6 +1059,7 @@ pub async fn fetch_deployment_reference_price(
         (Some(b), Some(a)) if b > 0.0 && a > 0.0 => Some((b + a) * 0.5),
         _ => nav
             .filter(|&v| v > 0.0)
+            .or_else(|| share_based.filter(|&v| v > 0.0))
             .or_else(|| stable_spot.filter(|&v| v > 0.0))
             .or_else(|| pool_spot.filter(|&v| v > 0.0)),
     };

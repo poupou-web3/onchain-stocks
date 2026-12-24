@@ -1,14 +1,27 @@
 use crate::geckoterminal::discover_geckoterminal_pools;
 use crate::saucerswap::discover_saucerswap_pools;
+use crate::valuation::{load_token_references, PoolAppraiser};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use reqwest::{Client, StatusCode};
 use rpc::ErpcClient;
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use sqlx::{PgPool, Row};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tracing::{info, warn};
+
+/// DEX Screener drops quiet pools for hours or days at a time. Until a pool has been missing for
+/// this long, its last known liquidity still counts.
+const POOL_GRACE_HOURS: i32 = 72;
+/// Known pools below this size are not worth a request when discovery misses them.
+const MIN_LOOKUP_TVL_USD: f64 = 100.0;
+
+#[derive(Debug, Deserialize)]
+struct DexPairsResponse {
+    pairs: Option<Vec<DexPair>>,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -192,12 +205,12 @@ fn classify_pair(
     ("other", false, None)
 }
 
-async fn fetch_json_with_retry(http: &Client, url: &str) -> Option<Vec<DexPair>> {
+async fn fetch_json_with_retry<T: DeserializeOwned>(http: &Client, url: &str) -> Option<T> {
     for attempt in 0..3 {
         let resp = http.get(url).send().await;
         match resp {
-            Ok(r) if r.status().is_success() => match r.json::<Vec<DexPair>>().await {
-                Ok(list) => return Some(list),
+            Ok(r) if r.status().is_success() => match r.json::<T>().await {
+                Ok(parsed) => return Some(parsed),
                 Err(e) => {
                     warn!(url, %e, "Unexpected DEX Screener JSON shape");
                     return None;
@@ -219,6 +232,59 @@ async fn fetch_json_with_retry(http: &Client, url: &str) -> Option<Vec<DexPair>>
         }
     }
     None
+}
+
+/// Looks up pools we already know by address when token discovery did not return them.
+///
+/// Token endpoints return at most 30 pools per token and leave out quiet ones, so without this the
+/// smaller pools of a popular token flicker in and out of its TVL. Costs one request per 30 pools.
+async fn refresh_missed_pools(
+    pool: &PgPool,
+    http: &Client,
+    chain: &TrackedChain,
+    pairs: &mut HashMap<String, DexPair>,
+) -> Result<()> {
+    let found: Vec<String> = pairs.keys().cloned().collect();
+    let missed: Vec<String> = sqlx::query_scalar(
+        "SELECT pair_address FROM dex_pools
+         WHERE chain_id = $1 AND tvl_usd >= $2 AND NOT (pair_address = ANY($3))
+         ORDER BY tvl_usd DESC",
+    )
+    .bind(&chain.chain_id)
+    .bind(MIN_LOOKUP_TVL_USD)
+    .bind(&found)
+    .fetch_all(pool)
+    .await?;
+    if missed.is_empty() {
+        return Ok(());
+    }
+
+    let mut recovered = 0usize;
+    for chunk in missed.chunks(30) {
+        let url = format!(
+            "https://api.dexscreener.com/latest/dex/pairs/{}/{}",
+            chain.dex_chain_id,
+            chunk.join(",")
+        );
+        // A failure here is harmless: the pools keep their last known liquidity.
+        let response = fetch_json_with_retry::<DexPairsResponse>(http, &url).await;
+        for p in response.and_then(|r| r.pairs).unwrap_or_default() {
+            if p.chain_id.eq_ignore_ascii_case(&chain.dex_chain_id) {
+                let pair_key = norm_addr(&chain.architecture, &p.pair_address);
+                if pairs.insert(pair_key, p).is_none() {
+                    recovered += 1;
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(220)).await;
+    }
+    info!(
+        chain = %chain.chain_id,
+        missed = missed.len(),
+        recovered,
+        "Looked up known pools missing from token discovery"
+    );
+    Ok(())
 }
 
 #[derive(Default)]
@@ -276,6 +342,7 @@ pub async fn sync_dex_pools(
         .collect();
 
     let mut report = DexSyncReport::default();
+    let references = load_token_references(pool).await?;
 
     for chain in chains {
         let dep_rows = sqlx::query(
@@ -316,7 +383,7 @@ pub async fn sync_dex_pools(
         let mut sorted_addrs: Vec<String> = tracked_addrs.iter().cloned().collect();
         sorted_addrs.sort();
 
-        let (dedup_pairs, truncated_deps, complete) = if chain.dex_data_source == "geckoterminal" {
+        let (mut dedup_pairs, truncated_deps, complete) = if chain.dex_data_source == "geckoterminal" {
             let gt_net = chain
                 .geckoterminal_network_id
                 .as_deref()
@@ -358,7 +425,7 @@ pub async fn sync_dex_pools(
                     chain.dex_chain_id,
                     chunk.join(",")
                 );
-                if let Some(pairs) = fetch_json_with_retry(http, &url).await {
+                if let Some(pairs) = fetch_json_with_retry::<Vec<DexPair>>(http, &url).await {
                     for p in pairs {
                         if !p.chain_id.eq_ignore_ascii_case(&chain.dex_chain_id) {
                             continue;
@@ -404,7 +471,7 @@ pub async fn sync_dex_pools(
                     chain.dex_chain_id,
                     chunk.join(",")
                 );
-                if let Some(pairs) = fetch_json_with_retry(http, &url).await {
+                if let Some(pairs) = fetch_json_with_retry::<Vec<DexPair>>(http, &url).await {
                     for p in pairs {
                         if !p.chain_id.eq_ignore_ascii_case(&chain.dex_chain_id) {
                             continue;
@@ -445,7 +512,7 @@ pub async fn sync_dex_pools(
                     "https://api.dexscreener.com/token-pairs/v1/{}/{}",
                     chain.dex_chain_id, addr
                 );
-                if let Some(pairs) = fetch_json_with_retry(http, &url).await {
+                if let Some(pairs) = fetch_json_with_retry::<Vec<DexPair>>(http, &url).await {
                     if pairs.len() >= 30 {
                         if let Some(dep_ids) = addr_to_deps.get(addr) {
                             for &id in dep_ids {
@@ -489,7 +556,24 @@ pub async fn sync_dex_pools(
             (dedup_pairs, truncated_deps, complete)
         };
 
-        // Step 3: Merge observations, pruning old pools and links only after complete discovery.
+        if chain.dex_data_source != "geckoterminal" {
+            refresh_missed_pools(pool, http, &chain, &mut dedup_pairs).await?;
+        }
+
+        let appraiser = PoolAppraiser::new(
+            &chain.chain_id,
+            &addr_to_deps,
+            &chain.canonical_stable_addrs,
+            &references,
+            dedup_pairs.values().map(|p| {
+                let base = norm_addr(&chain.architecture, &p.base_token.address);
+                let quote = norm_addr(&chain.architecture, &p.quote_token.address);
+                (base, quote, p)
+            }),
+        );
+
+        // Step 3: Merge observations. Pools missing from a complete discovery are only pruned after
+        // the grace period.
         let mut tx = pool.begin().await?;
 
         // Serialize persistence for this chain across the API scheduler and indexer CLI.
@@ -498,22 +582,27 @@ pub async fn sync_dex_pools(
             .execute(&mut *tx)
             .await?;
 
-        if complete {
-            sqlx::query(
-                r#"
+        // Links are rebuilt below for every pool in this batch, on whichever side the token is now.
+        let batch_addresses: Vec<String> = dedup_pairs.keys().cloned().collect();
+        let tracked_deployments: Vec<i64> = dep_tuples.iter().map(|(id, _, _)| *id).collect();
+        sqlx::query(
+            r#"
             DELETE FROM pool_token_links ptl
             USING dex_pools dp
             WHERE ptl.pool_id = dp.id AND dp.chain_id = $1
+              AND (dp.pair_address = ANY($2) OR NOT (ptl.deployment_id = ANY($3)))
             "#,
-            )
-            .bind(&chain.chain_id)
-            .execute(&mut *tx)
-            .await?;
-        }
+        )
+        .bind(&chain.chain_id)
+        .bind(&batch_addresses)
+        .bind(&tracked_deployments)
+        .execute(&mut *tx)
+        .await?;
 
         let mut seen_pair_addresses: Vec<String> = Vec::with_capacity(dedup_pairs.len());
 
-        for (pair_addr_norm, p) in dedup_pairs {
+        let mut corrected_pools = 0usize;
+        for (pair_addr_norm, p) in &dedup_pairs {
             let base_n = norm_addr(&chain.architecture, &p.base_token.address);
             let quote_n = norm_addr(&chain.architecture, &p.quote_token.address);
             let base_deps = addr_to_deps.get(&base_n);
@@ -536,7 +625,11 @@ pub async fn sync_dex_pools(
                 .pair_created_at
                 .and_then(|ms| DateTime::<Utc>::from_timestamp_millis(ms));
 
-            let tvl_usd = p.liquidity.as_ref().and_then(|l| l.usd).unwrap_or(0.0);
+            let valuation = appraiser.appraise(&base_n, &quote_n, p);
+            let reported_tvl_usd = p.liquidity.as_ref().and_then(|l| l.usd);
+            if valuation.note.is_some() {
+                corrected_pools += 1;
+            }
             let base_reserve = p.liquidity.as_ref().and_then(|l| l.base);
             let quote_reserve = p.liquidity.as_ref().and_then(|l| l.quote);
             let vol_24h = p.volume.as_ref().and_then(|v| v.h24).unwrap_or(0.0);
@@ -566,23 +659,27 @@ pub async fn sync_dex_pools(
                     price_native, price_usd, tvl_usd, base_reserve, quote_reserve,
                     volume_24h_usd, volume_6h_usd, volume_1h_usd,
                     txns_24h_buys, txns_24h_sells, price_change_24h_pct,
-                    fdv_usd, market_cap_usd, pair_url, pair_created_at, synced_at
+                    fdv_usd, market_cap_usd, pair_url, pair_created_at,
+                    reported_tvl_usd, valuation_note, tvl_observed_at, synced_at
                 )
                 VALUES (
                     $1, $2, $3, $4,
                     $5, $6, $7,
                     $8, $9, $10,
                     $11, $12, $13,
-                    $14, $15, $16, $17, $18,
+                    $14, $15, COALESCE($16::double precision, 0), $17, $18,
                     $19, $20, $21,
                     $22, $23, $24,
-                    $25, $26, $27, $28, NOW()
+                    $25, $26, $27, $28,
+                    $29, $30, CASE WHEN $16::double precision IS NOT NULL THEN NOW() END, NOW()
                 )
                 ON CONFLICT (chain_id, pair_address) DO UPDATE SET
                     dex_id = EXCLUDED.dex_id,
                     labels = EXCLUDED.labels,
+                    base_token_address = EXCLUDED.base_token_address,
                     base_token_symbol = EXCLUDED.base_token_symbol,
                     base_token_name = EXCLUDED.base_token_name,
+                    quote_token_address = EXCLUDED.quote_token_address,
                     quote_token_symbol = EXCLUDED.quote_token_symbol,
                     quote_token_name = EXCLUDED.quote_token_name,
                     pair_category = EXCLUDED.pair_category,
@@ -590,7 +687,16 @@ pub async fn sync_dex_pools(
                     stablecoin_symbol = EXCLUDED.stablecoin_symbol,
                     price_native = EXCLUDED.price_native,
                     price_usd = EXCLUDED.price_usd,
-                    tvl_usd = EXCLUDED.tvl_usd,
+                    -- No liquidity in the response means unknown, not zero.
+                    tvl_usd = CASE
+                        WHEN $16::double precision IS NULL
+                             AND dex_pools.tvl_observed_at >= NOW() - make_interval(hours => $31)
+                        THEN dex_pools.tvl_usd
+                        ELSE EXCLUDED.tvl_usd
+                    END,
+                    tvl_observed_at = COALESCE(EXCLUDED.tvl_observed_at, dex_pools.tvl_observed_at),
+                    reported_tvl_usd = EXCLUDED.reported_tvl_usd,
+                    valuation_note = EXCLUDED.valuation_note,
                     base_reserve = EXCLUDED.base_reserve,
                     quote_reserve = EXCLUDED.quote_reserve,
                     volume_24h_usd = EXCLUDED.volume_24h_usd,
@@ -608,7 +714,7 @@ pub async fn sync_dex_pools(
                 "#,
             )
             .bind(&chain.chain_id)
-            .bind(&pair_addr_norm)
+            .bind(pair_addr_norm)
             .bind(&p.dex_id)
             .bind(p.labels.as_deref().unwrap_or_default())
             .bind(&base_n)
@@ -621,8 +727,8 @@ pub async fn sync_dex_pools(
             .bind(is_canonical_stable)
             .bind(&stable_sym)
             .bind(parse_opt_f64(&p.price_native))
-            .bind(parse_opt_f64(&p.price_usd))
-            .bind(tvl_usd)
+            .bind(valuation.price_usd)
+            .bind(valuation.tvl_usd)
             .bind(base_reserve)
             .bind(quote_reserve)
             .bind(vol_24h)
@@ -635,11 +741,14 @@ pub async fn sync_dex_pools(
             .bind(p.market_cap)
             .bind(&p.url)
             .bind(pair_created_at)
+            .bind(reported_tvl_usd)
+            .bind(valuation.note)
+            .bind(POOL_GRACE_HOURS)
             .fetch_one(&mut *tx)
             .await?;
 
             let pool_id: i64 = row.get("id");
-            seen_pair_addresses.push(pair_addr_norm);
+            seen_pair_addresses.push(pair_addr_norm.clone());
 
             if let Some(deps) = base_deps {
                 for &dep_id in deps {
@@ -667,12 +776,35 @@ pub async fn sync_dex_pools(
             report.pairs_saved += 1;
         }
 
+        info!(
+            chain = %chain.chain_id,
+            corrected_pools,
+            pools = seen_pair_addresses.len(),
+            "Checked pool valuations"
+        );
+
         if complete {
             sqlx::query(
-                "DELETE FROM dex_pools WHERE chain_id = $1 AND NOT (pair_address = ANY($2))",
+                "DELETE FROM dex_pools dp
+                 WHERE dp.chain_id = $1 AND NOT (dp.pair_address = ANY($2))
+                   AND (dp.synced_at < NOW() - make_interval(hours => $3)
+                        OR NOT EXISTS (SELECT 1 FROM pool_token_links ptl WHERE ptl.pool_id = dp.id))",
             )
             .bind(&chain.chain_id)
             .bind(&seen_pair_addresses)
+            .bind(POOL_GRACE_HOURS)
+            .execute(&mut *tx)
+            .await?;
+
+            // A pool unseen for a day has no 24h volume left, whatever it had when last seen.
+            sqlx::query(
+                "UPDATE dex_pools
+                 SET volume_24h_usd = 0, volume_6h_usd = 0, volume_1h_usd = 0,
+                     txns_24h_buys = 0, txns_24h_sells = 0
+                 WHERE chain_id = $1 AND volume_24h_usd <> 0
+                   AND synced_at < NOW() - INTERVAL '24 hours'",
+            )
+            .bind(&chain.chain_id)
             .execute(&mut *tx)
             .await?;
         }
@@ -702,7 +834,6 @@ pub async fn sync_dex_pools(
                     dp.volume_24h_usd,
                     dp.dex_id,
                     CASE WHEN ptl.token_side = 'base' THEN dp.quote_token_symbol ELSE dp.base_token_symbol END AS counterparty_sym,
-                    CASE WHEN ptl.token_side = 'base' THEN dp.price_usd ELSE NULL END AS token_price_usd,
                     dp.pair_url
                 FROM pool_token_links ptl
                 JOIN dex_pools dp ON dp.id = ptl.pool_id
@@ -716,12 +847,39 @@ pub async fn sync_dex_pools(
                     dp.volume_24h_usd,
                     dp.dex_id,
                     dp.stablecoin_symbol,
-                    CASE WHEN ptl.token_side = 'base' THEN dp.price_usd ELSE NULL END AS token_price_usd,
                     dp.pair_url
                 FROM pool_token_links ptl
                 JOIN dex_pools dp ON dp.id = ptl.pool_id
                 WHERE dp.chain_id = $1 AND dp.is_canonical_stable_pair
                 ORDER BY ptl.deployment_id, dp.tvl_usd DESC, dp.volume_24h_usd DESC
+            ),
+            -- The largest pool is a poor price source when its price was rejected or all of its
+            -- liquidity sits on one side, so rank by the smaller side instead.
+            priced AS (
+                SELECT
+                    ptl.deployment_id,
+                    dp.is_canonical_stable_pair,
+                    dp.price_usd,
+                    dp.tvl_usd,
+                    dp.volume_24h_usd,
+                    LEAST(
+                        dp.base_reserve * dp.price_usd,
+                        dp.quote_reserve * dp.price_usd / NULLIF(dp.price_native, 0)
+                    ) AS two_sided_usd
+                FROM pool_token_links ptl
+                JOIN dex_pools dp ON dp.id = ptl.pool_id
+                WHERE dp.chain_id = $1 AND ptl.token_side = 'base' AND dp.price_usd > 0
+            ),
+            price_any AS (
+                SELECT DISTINCT ON (deployment_id) deployment_id, price_usd
+                FROM priced
+                ORDER BY deployment_id, two_sided_usd DESC NULLS LAST, tvl_usd DESC, volume_24h_usd DESC
+            ),
+            price_stable AS (
+                SELECT DISTINCT ON (deployment_id) deployment_id, price_usd
+                FROM priced
+                WHERE is_canonical_stable_pair
+                ORDER BY deployment_id, two_sided_usd DESC NULLS LAST, tvl_usd DESC, volume_24h_usd DESC
             )
             UPDATE token_deployments td
             SET
@@ -736,13 +894,13 @@ pub async fn sync_dex_pools(
                 largest_pool_volume_24h_usd = ba.volume_24h_usd,
                 largest_pool_dex = ba.dex_id,
                 largest_pool_quote = ba.counterparty_sym,
-                largest_pool_price_usd = ba.token_price_usd,
+                largest_pool_price_usd = pa.price_usd,
                 largest_pool_pair_url = ba.pair_url,
                 largest_stable_tvl_usd = bs.tvl_usd,
                 largest_stable_volume_24h_usd = bs.volume_24h_usd,
                 largest_stable_dex = bs.dex_id,
                 largest_stable_quote = bs.stablecoin_symbol,
-                largest_stable_price_usd = bs.token_price_usd,
+                largest_stable_price_usd = ps.price_usd,
                 largest_stable_pair_url = bs.pair_url,
                 dex_synced_at = CASE WHEN $3 THEN NOW() ELSE td.dex_synced_at END,
                 updated_at = NOW()
@@ -750,6 +908,8 @@ pub async fn sync_dex_pools(
             LEFT JOIN agg a ON a.deployment_id = td_src.id
             LEFT JOIN best_any ba ON ba.deployment_id = td_src.id
             LEFT JOIN best_stable bs ON bs.deployment_id = td_src.id
+            LEFT JOIN price_any pa ON pa.deployment_id = td_src.id
+            LEFT JOIN price_stable ps ON ps.deployment_id = td_src.id
             WHERE td.id = td_src.id AND td.chain_id = $1
             "#,
         )

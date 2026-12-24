@@ -365,6 +365,11 @@ pub async fn update_onchain_state(
     Ok(())
 }
 
+/// How old an observation may be and still be recorded. Wider than the 15-minute sync cadence, so a
+/// slow or skipped sync does not leave a hole in the history. Each observation is stored once and
+/// under its own time, so a wide window cannot create duplicates.
+const SNAPSHOT_MAX_AGE_MINUTES: i32 = 60;
+
 pub async fn record_snapshots(pool: &PgPool) -> Result<usize> {
     let mut tx = pool.begin().await?;
     let dep_res = sqlx::query(
@@ -393,7 +398,7 @@ pub async fn record_snapshots(pool: &PgPool) -> Result<usize> {
         ON CONFLICT (deployment_id, dex_observed_at) DO NOTHING
         "#,
     )
-    .bind(domain::DEX_MAX_AGE_MINUTES as i32)
+    .bind(SNAPSHOT_MAX_AGE_MINUTES)
     .execute(&mut *tx)
     .await?;
 
@@ -426,7 +431,7 @@ pub async fn record_snapshots(pool: &PgPool) -> Result<usize> {
         ON CONFLICT (chain_id, dex_observed_at) DO NOTHING
         "#,
     )
-    .bind(domain::DEX_MAX_AGE_MINUTES as i32)
+    .bind(SNAPSHOT_MAX_AGE_MINUTES)
     .execute(&mut *tx)
     .await?;
 

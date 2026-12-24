@@ -176,6 +176,7 @@ impl TokenDeploymentView {
     /// - Coinbase `nav_price_usd` is already total-return/multiplier adjusted.
     /// - Robinhood `token_bid_usd`/`token_ask_usd` are already multiplier adjusted; raw `underlying_bid`/`ask` are multiplied by `ui_multiplier`.
     /// - Dinari indicative bid/ask are 1:1 per share.
+    /// - Binance publishes a per-share price, stored as raw `underlying_bid`/`ask`.
     pub fn compute_derived_metrics(&mut self) {
         let ref_price = if let (Some(tb), Some(ta)) = (self.token_bid_usd, self.token_ask_usd) {
             if tb > 0.0 && ta > 0.0 {

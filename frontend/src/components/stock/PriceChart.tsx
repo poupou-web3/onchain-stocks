@@ -19,36 +19,61 @@ export interface PricePoint {
 
 const LIQUID_USD = 50_000
 
+/** One indexer run syncs the chains one after another, so its snapshots are minutes apart. */
+const RUN_MS = 60 * 60_000
+
+function groupByRun(snapshots: MarketSnapshotPoint[]): Array<{ t: number; list: MarketSnapshotPoint[] }> {
+  const timed = snapshots
+    .map((s) => ({ s, t: Date.parse(s.captured_at) }))
+    .filter(({ t }) => Number.isFinite(t))
+    .sort((a, b) => a.t - b.t)
+  const runs: Array<{ start: number; t: number; list: MarketSnapshotPoint[]; seen: Set<number> }> = []
+  for (const { s, t } of timed) {
+    const run = runs[runs.length - 1]
+    // A token showing up again means the next run has started.
+    if (!run || t - run.start > RUN_MS || run.seen.has(s.deployment_id)) {
+      runs.push({ start: t, t, list: [s], seen: new Set([s.deployment_id]) })
+    } else {
+      run.t = t
+      run.list.push(s)
+      run.seen.add(s.deployment_id)
+    }
+  }
+  return runs
+}
+
+function weightedMedian(entries: Array<{ price: number; weight: number }>): number {
+  const sorted = [...entries].sort((a, b) => a.price - b.price)
+  const half = sorted.reduce((sum, e) => sum + e.weight, 0) / 2
+  let seen = 0
+  for (const e of sorted) {
+    seen += e.weight
+    if (seen >= half) return e.price
+  }
+  return sorted[sorted.length - 1].price
+}
+
 /**
- * One price per snapshot time: the liquidity-weighted share price across venues
- * holding at least $50k (or every priced venue when none does).
+ * One price per indexer run: the liquidity-weighted median share price across venues holding at
+ * least $50k (or every priced venue when none does). A median, so one venue with a stale or broken
+ * price cannot move the line.
  */
 export function buildPriceSeries(snapshots: MarketSnapshotPoint[]): PricePoint[] {
-  const buckets = new Map<number, MarketSnapshotPoint[]>()
-  for (const s of snapshots) {
-    const t = Date.parse(s.captured_at)
-    if (!Number.isFinite(t)) continue
-    // Snapshots of one sync run share a timestamp to the minute.
-    const key = Math.round(t / 60_000) * 60_000
-    const list = buckets.get(key)
-    if (list) list.push(s)
-    else buckets.set(key, [s])
-  }
   const out: PricePoint[] = []
-  for (const [t, list] of buckets) {
+  for (const { t, list } of groupByRun(snapshots)) {
     const priced = list.filter((s) => s.spot_price_usd != null && s.spot_price_usd > 0)
     const liquid = priced.filter((s) => s.all_tvl_usd >= LIQUID_USD)
     const use = liquid.length > 0 ? liquid : priced
-    let w = 0
-    let sum = 0
-    for (const s of use) {
-      const weight = Math.max(s.all_tvl_usd, 1)
-      sum += weight * (s.spot_price_usd! / (s.ui_multiplier > 0 ? s.ui_multiplier : 1))
-      w += weight
-    }
-    if (w > 0) out.push({ t, price: sum / w })
+    if (use.length === 0) continue
+    const price = weightedMedian(
+      use.map((s) => ({
+        price: s.spot_price_usd! / (s.ui_multiplier > 0 ? s.ui_multiplier : 1),
+        weight: Math.max(s.all_tvl_usd, 1),
+      })),
+    )
+    out.push({ t, price })
   }
-  return out.sort((a, b) => a.t - b.t)
+  return out
 }
 
 export function pointsInRange(series: PricePoint[], range: PriceRange): PricePoint[] {

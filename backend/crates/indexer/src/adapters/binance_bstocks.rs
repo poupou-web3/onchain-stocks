@@ -196,7 +196,8 @@ impl CatalogAdapter for BinanceBStocksAdapter {
                 .or(bsc.insert_time)
                 .and_then(DateTime::from_timestamp_millis);
 
-            let nav_price_usd = sym.price.filter(|p| p.is_finite() && *p > 0.0);
+            // Price of one underlying share. One token is worth this times its on-chain multiplier.
+            let share_price_usd = sym.price.filter(|p| p.is_finite() && *p > 0.0);
             let raw_total_supply = sym.total_supply.filter(|s| s.is_finite() && *s >= 0.0);
             let primary_vol_usd = sym.volume.filter(|v| v.is_finite() && *v >= 0.0);
             let redeem_paused = bsc.withdraw_enable.map(|enabled| !enabled);
@@ -232,16 +233,16 @@ impl CatalogAdapter for BinanceBStocksAdapter {
                 raw_total_supply,
                 ui_multiplier: None,
                 pending_multiplier: None,
-                nav_price_usd,
-                nav_updated_at: nav_price_usd.map(|_| now),
-                underlying_bid_usd: None,
-                underlying_ask_usd: None,
-                token_bid_usd: nav_price_usd,
-                token_ask_usd: nav_price_usd,
+                nav_price_usd: None,
+                nav_updated_at: None,
+                underlying_bid_usd: share_price_usd,
+                underlying_ask_usd: share_price_usd,
+                token_bid_usd: None,
+                token_ask_usd: None,
                 underlying_daily_volume_shares: None,
                 primary_mint_burn_usd_24h: primary_vol_usd,
                 primary_mint_burn_tokens_24h: None,
-                reference_price_updated_at: nav_price_usd.map(|_| now),
+                reference_price_updated_at: share_price_usd.map(|_| now),
             });
         }
 

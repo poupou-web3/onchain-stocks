@@ -110,8 +110,10 @@ function MethodologyPage() {
         <dl className="m-0">
           <Term name="Venue">One issuer’s token on one chain, for example Ondo’s TSLAon on Ethereum. Two venues for the same stock are separate assets.</Term>
           <Term name="TVL (pool liquidity)">
-            The USD value of the assets in a token’s DEX pools, as DEX Screener reports it. A pool that pairs two stock tokens counts for both, so
-            per-issuer totals can overlap slightly.
+            The USD value of the assets in a token’s DEX pools, as DEX Screener reports it. When a pool’s price contradicts the token’s other pools
+            and its recent price, the pool is revalued at that price instead. An unknown token never counts for more than the asset it is paired
+            with. A pool that drops out of the feed keeps its last known value for up to three days. A pool that pairs two stock tokens counts for
+            both, so per-issuer totals can overlap slightly.
           </Term>
           <Term name="24h volume">DEX Screener’s rolling 24-hour USD volume over the same pools. Stock-for-stock pools count for both stocks.</Term>
           <Term name="Turnover">24h volume divided by TVL. Above 1× means the pools traded more than they hold.</Term>

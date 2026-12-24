@@ -43,6 +43,12 @@ enum Command {
     SyncFees,
     /// Download & cache missing stock logos locally into frontend/public/logos/
     SyncLogos,
+    /// Preview or apply flags on old snapshots whose TVL or price jumped and came back
+    RepairHistory {
+        /// Flag the snapshots. The default prints what would be flagged. Nothing is deleted.
+        #[arg(long)]
+        apply: bool,
+    },
     /// Preview or explicitly apply a retention window to stored snapshots
     PruneHistory {
         #[arg(long, value_parser = clap::value_parser!(i32).range(1..=36500))]
@@ -156,6 +162,22 @@ async fn main() -> Result<()> {
         }
         Command::SyncLogos => {
             orch.sync_logos().await?;
+        }
+        Command::RepairHistory { apply } => {
+            let report = indexer::history_repair::repair_history(&pool, apply).await?;
+            println!(
+                "{} {} of {} snapshots recorded before {}",
+                if apply { "Flagged" } else { "Would flag" },
+                report.suspect,
+                report.scanned,
+                report.cutoff.map(|t| t.to_rfc3339()).unwrap_or_default(),
+            );
+            for (symbol, chain, count) in report.by_token.iter().take(40) {
+                println!("  {count:>4}  {symbol} on {chain}");
+            }
+            if report.by_token.len() > 40 {
+                println!("  ... and {} more tokens", report.by_token.len() - 40);
+            }
         }
         Command::PruneHistory { keep_days, apply } => {
             let (market, chain) = indexer::persistence::prune_snapshots(&pool, keep_days, apply).await?;

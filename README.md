@@ -61,6 +61,12 @@ To preview pruning historical snapshots older than 90 days (pass `--apply` to de
 cd backend && cargo run --bin indexer -- prune-history --keep-days 90
 ```
 
+Snapshots recorded before pool prices were validated can contain TVL and price spikes. Preview which ones would be left out of the charts (pass `--apply` to flag them; nothing is deleted):
+
+```bash
+cd backend && cargo run --bin indexer -- repair-history
+```
+
 ## Production Node Build (Self-Hosted)
 
 ```bash
